@@ -10,7 +10,7 @@ import {
 
 /**
  * Verifies `ReportsSchedulerRepository`'s candidate query - in particular
- * the `periodEnd` (a `@db.Date` column) vs. UTC-midnight-boundary
+ * the `periodEnd` (a `@db.Date` column) vs. Addis Ababa midnight boundary
  * comparison, the kind of off-by-one-day logic that can pass a mocked unit
  * test yet fail against the column's real stored representation - and
  * `ScheduledOccurrenceClaim` uniqueness, against a real isolated Postgres
@@ -83,7 +83,7 @@ describe("reports scheduler persistence", () => {
   }
 
   describe("findReminderCandidates", () => {
-    it("includes a DRAFT report once the day after periodEnd has started in UTC", async () => {
+    it("includes a DRAFT report once the day after periodEnd has started", async () => {
       const asOf = new Date("2026-03-03T00:00:01.000Z");
       const reportId = await makeReport({
         periodStart: "2026-03-02",
@@ -96,9 +96,26 @@ describe("reports scheduler persistence", () => {
       expect(ids).toContain(reportId);
     });
 
-    it("excludes a report on the exact UTC midnight boundary of its own periodEnd", async () => {
-      // "the period has fully elapsed" means asOf's own day must be strictly
-      // after periodEnd's day - asOf at periodEnd's own midnight does not count.
+    // Report periods are Addis Ababa (UTC+3) calendar days, so a period ends
+    // at 21:00 UTC on its last date, not at UTC midnight.
+    it("becomes due at Addis Ababa midnight after periodEnd, not at UTC midnight", async () => {
+      const reportId = await makeReport({
+        periodStart: "2026-03-06",
+        periodEnd: "2026-03-06",
+      });
+      const before = await repository.findReminderCandidates(
+        new Date("2026-03-06T20:59:59.000Z"), // 23:59:59 on 6 March in Addis
+      );
+      expect(before.map((c) => c.id)).not.toContain(reportId);
+      const after = await repository.findReminderCandidates(
+        new Date("2026-03-06T21:00:00.000Z"), // 00:00 on 7 March in Addis
+      );
+      expect(after.map((c) => c.id)).toContain(reportId);
+    });
+
+    it("excludes a report while its own periodEnd day is still running", async () => {
+      // "the period has fully elapsed" means today must be strictly after
+      // periodEnd's day - any instant during periodEnd's own day does not count.
       const asOf = new Date("2026-03-04T00:00:00.000Z");
       const reportId = await makeReport({
         periodStart: "2026-03-04",

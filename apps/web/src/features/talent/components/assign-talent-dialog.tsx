@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { utcToZonedLocal, zonedLocalToUtcIso } from "@/lib/app-timezone";
 import { WorkDialogContent as DialogContent } from "@/components/ui/work-dialog-content";
 import {
   Select,
@@ -66,16 +67,17 @@ const WHEN = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-/** `datetime-local` value from a stored UTC instant. Matches the schedule editor's UTC convention. */
+/** `datetime-local` value (EAT wall clock) from a stored UTC instant, the
+ * same convention as the schedule editor. */
 function toLocalInput(iso: string | null | undefined): string {
-  return iso ? iso.slice(0, 16) : "";
+  return iso ? utcToZonedLocal(iso) : "";
 }
 
 /** Stored UTC instant from a `datetime-local` value; blank means no date. */
 function toIsoUtc(local: string): string | null {
   const trimmed = local.trim();
   if (trimmed === "") return null;
-  return new Date(`${trimmed.slice(0, 16)}:00.000Z`).toISOString();
+  return zonedLocalToUtcIso(trimmed);
 }
 
 export function conflictLabel(conflict: TalentAssignmentConflict): string {
@@ -458,7 +460,7 @@ function AssignTalentForm({
             />
           </Field>
 
-          <Field id={ids.start} label="Start date">
+          <Field id={ids.start} label="Start date (EAT)">
             <Input
               id={ids.start}
               type="datetime-local"
@@ -468,7 +470,7 @@ function AssignTalentForm({
             />
           </Field>
 
-          <Field id={ids.end} label="End date">
+          <Field id={ids.end} label="End date (EAT)">
             <Input
               id={ids.end}
               type="datetime-local"
