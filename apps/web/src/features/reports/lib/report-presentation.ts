@@ -25,6 +25,8 @@ export interface ReportFilters {
   authorId?: string | null;
   departmentId?: string | null;
   workspaceId?: string | null;
+  /** Only reports addressed to the signed-in user (the review inbox). */
+  toMe?: boolean;
 }
 
 export const REPORT_TYPES: readonly ReportType[] = [

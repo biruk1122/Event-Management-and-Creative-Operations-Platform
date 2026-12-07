@@ -666,6 +666,50 @@ export class TasksRepository {
     });
   }
 
+  /** Every active, department-assigned user with a system role, for the
+   * organization-wide assignee picker. The service filters by who the actor
+   * may assign to. */
+  async listAssignableCandidates(): Promise<
+    Array<
+      TaskPersonRecord & {
+        departmentId: string;
+        departmentName: string;
+        roleName: string;
+      }
+    >
+  > {
+    const rows = await this.db.user.findMany({
+      where: {
+        status: UserAccountStatus.ACTIVE,
+        departmentId: { not: null },
+        department: { deactivatedAt: null },
+        roleAssignment: { role: { isSystem: true } },
+      },
+      select: {
+        ...PERSON_SELECT,
+        departmentId: true,
+        department: { select: { name: true } },
+        roleAssignment: { select: { role: { select: { name: true } } } },
+      },
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    });
+    return rows.flatMap((row) =>
+      row.departmentId && row.department && row.roleAssignment
+        ? [
+            {
+              id: row.id,
+              email: row.email,
+              firstName: row.firstName,
+              lastName: row.lastName,
+              departmentId: row.departmentId,
+              departmentName: row.department.name,
+              roleName: row.roleAssignment.role.name,
+            },
+          ]
+        : [],
+    );
+  }
+
   /** A potential reporting recipient with the facts the service needs to
    * validate the choice (active, system role name, department). */
   async findRecipientCandidate(userId: string): Promise<{

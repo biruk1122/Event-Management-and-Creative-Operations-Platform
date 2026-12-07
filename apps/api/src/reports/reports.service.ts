@@ -160,8 +160,13 @@ export class ReportsService {
     return {
       authorRole,
       departmentManagerId: routing.managerId,
-      reportingAdminId: routing.reportingAdminId,
       overseeingManagerId: routing.overseeingManagerId,
+      // Any active Admin is eligible, whatever department their profile names.
+      activeAdminIds:
+        authorRole === "DEPARTMENT_MEMBER" ||
+        authorRole === "DEPARTMENT_MANAGER"
+          ? await this.repo.listActiveAdminIds()
+          : [],
       activeSuperAdminIds:
         authorRole === "ADMIN" ? await this.repo.listActiveSuperAdminIds() : [],
     };
@@ -178,7 +183,18 @@ export class ReportsService {
     const ids = eligibleReportRecipients(
       await this.recipientContext(role, department),
     );
-    return { items: await this.repo.listPeople(ids) };
+    const people = await this.repo.listRecipients(ids);
+    return {
+      items: people.flatMap(({ roleName, roleIsSystem, ...person }) => {
+        const platform =
+          roleIsSystem && roleName ? platformRole(roleName) : null;
+        return platform === "DEPARTMENT_MANAGER" ||
+          platform === "ADMIN" ||
+          platform === "SUPER_ADMIN"
+          ? [{ ...person, role: platform }]
+          : [];
+      }),
+    };
   }
 
   /** Super Admin re-routes a submitted, not-yet-reviewed report. */
@@ -240,8 +256,15 @@ export class ReportsService {
     const overseenDepartmentIds = organization
       ? []
       : await this.permissions.overseenDepartmentIdsFor(userId, key);
+    // An Admin reads organization-wide, except a report routed through another
+    // Admin or Super Admin: only the named recipient (and Super Admin) see it.
+    const adminUserId =
+      organization && (await this.actorRole(userId)) === "ADMIN"
+        ? userId
+        : undefined;
     return {
       organization,
+      ...(adminUserId ? { adminUserId } : {}),
       ...(departmentId ? { departmentId } : {}),
       ...(overseenDepartmentIds.length > 0 ? { overseenDepartmentIds } : {}),
       ...(self ? { selfUserId: userId } : {}),
@@ -276,6 +299,11 @@ export class ReportsService {
       throw reportNotFound();
     }
     if (!this.authorized(report, visibility)) throw permissionDenied();
+    if (
+      visibility.adminUserId &&
+      !(await this.repo.isVisible(report.id, visibility))
+    )
+      throw permissionDenied();
     return report;
   }
 
@@ -416,6 +444,7 @@ export class ReportsService {
       ...(query.authorId ? { authorId: query.authorId } : {}),
       ...(query.departmentId ? { departmentId: query.departmentId } : {}),
       ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+      ...(query.toMe ? { reportToId: userId } : {}),
       ...(periodFrom ? { periodFrom } : {}),
       ...(periodTo ? { periodTo } : {}),
       page: query.page,

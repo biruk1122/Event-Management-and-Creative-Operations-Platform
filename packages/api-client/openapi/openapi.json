@@ -9684,11 +9684,37 @@
         ],
         "type": "object"
       },
+      "ReportEligibleRecipient": {
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "firstName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "role": {
+            "description": "The recipient's role, shown beside their name in the picker.",
+            "enum": ["DEPARTMENT_MANAGER", "ADMIN", "SUPER_ADMIN"],
+            "type": "string"
+          }
+        },
+        "required": ["id", "email", "firstName", "lastName", "role"],
+        "type": "object"
+      },
       "ReportEligibleRecipientsResponse": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ReportPersonSummary"
+              "$ref": "#/components/schemas/ReportEligibleRecipient"
             },
             "type": "array"
           }
@@ -11840,6 +11866,59 @@
           }
         },
         "required": ["asOf", "freshness", "from", "toExclusive", "counts"],
+        "type": "object"
+      },
+      "TaskAssignablePeopleResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaskAssignablePerson"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "TaskAssignablePerson": {
+        "properties": {
+          "departmentId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "departmentName": {
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "type": "string"
+          },
+          "firstName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "role": {
+            "enum": ["DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "firstName",
+          "lastName",
+          "departmentId",
+          "departmentName",
+          "role"
+        ],
         "type": "object"
       },
       "TaskAssigneeResponse": {
@@ -36971,6 +37050,15 @@
             }
           },
           {
+            "description": "Only reports addressed to the caller (the review inbox). Combine with status=SUBMITTED for reports awaiting review.",
+            "in": "query",
+            "name": "toMe",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Inclusive lower bound on period start; requires periodTo.",
             "in": "query",
             "name": "periodFrom",
@@ -42151,6 +42239,61 @@
           }
         ],
         "summary": "Create a workspace or department task",
+        "tags": ["Task management"]
+      }
+    },
+    "/api/v1/tasks/assignable-people": {
+      "get": {
+        "operationId": "Tasks_listAssignablePeople_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAssignablePeopleResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request fields, owner, progress, or schedule"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing permission, outside the resolved scope, or invalid CSRF token"
+          }
+        },
+        "security": [
+          {
+            "access_token": []
+          }
+        ],
+        "summary": "List every Department Manager and Member the caller may assign a task to, across all departments",
         "tags": ["Task management"]
       }
     },

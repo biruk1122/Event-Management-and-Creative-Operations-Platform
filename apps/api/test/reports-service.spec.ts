@@ -60,6 +60,11 @@ describe("ReportsService.get - EOM-01 post-event facts", () => {
       findUserDepartmentId: vi.fn().mockResolvedValue(null),
     };
     permissions = {
+      // Super Admin reads organization-wide; Admin's narrower view is covered
+      // by the integration specs.
+      getAccessContext: vi
+        .fn()
+        .mockResolvedValue({ role: "SUPER_ADMIN", department: null }),
       getEffectiveGrants: vi
         .fn()
         .mockResolvedValue([
@@ -315,6 +320,9 @@ describe("ReportsService - description field and attachments", () => {
         .mockResolvedValue({ fileIds: ["file-1"], total: 1 }),
     };
     permissions = {
+      getAccessContext: vi
+        .fn()
+        .mockResolvedValue({ role: "SUPER_ADMIN", department: null }),
       getEffectiveGrants: vi.fn().mockResolvedValue([]),
       overseenDepartmentIdsFor: vi.fn().mockResolvedValue([]),
     };

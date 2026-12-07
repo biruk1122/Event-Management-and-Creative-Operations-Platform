@@ -640,3 +640,15 @@ export async function listEligibleAssignees(
     fail(response.status, error, "The eligible assignees could not be loaded.");
   return data.items;
 }
+
+/** Every Department Manager and Member the caller may assign a task to, across
+ * all departments (Super Admin and Admin only). */
+export async function listAssignablePeople(signal?: AbortSignal) {
+  const { data, error, response } = await browserApi.GET(
+    "/api/v1/tasks/assignable-people",
+    { ...(signal ? { signal } : {}), cache: "no-store" },
+  );
+  if (!data)
+    fail(response.status, error, "The people list could not be loaded.");
+  return data.items;
+}

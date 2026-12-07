@@ -352,6 +352,7 @@ describe("ReportsManager", () => {
               email: "morgan@example.test",
               firstName: "Morgan",
               lastName: "Manager",
+              role: "DEPARTMENT_MANAGER",
             },
           ],
         });
@@ -371,6 +372,11 @@ describe("ReportsManager", () => {
       await screen.findByText("1 report");
       await user.click(
         screen.getAllByRole("button", { name: /Weekly production/ })[0]!,
+      );
+      // The author must choose the recipient; none is pre-selected.
+      await user.selectOptions(
+        await screen.findByLabelText("Submit to"),
+        "manager-1",
       );
       await user.click(
         await screen.findByRole("button", { name: "Submit for review" }),

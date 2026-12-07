@@ -314,6 +314,22 @@ export class PaginatedTaskActivitiesResponse {
   @ApiProperty() total!: number;
 }
 
+export class TaskAssignablePerson extends TaskPersonSummary {
+  @ApiProperty({ format: "uuid" })
+  departmentId!: string;
+
+  @ApiProperty()
+  departmentName!: string;
+
+  @ApiProperty({ enum: ["DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"] })
+  role!: "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+}
+
+export class TaskAssignablePeopleResponse {
+  @ApiProperty({ type: [TaskAssignablePerson] })
+  items!: TaskAssignablePerson[];
+}
+
 export class TaskEligibleAssigneesResponse {
   @ApiProperty({ type: [TaskPersonSummary] })
   items!: TaskPersonSummary[];

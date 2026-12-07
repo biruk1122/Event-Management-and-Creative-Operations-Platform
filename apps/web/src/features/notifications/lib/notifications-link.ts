@@ -10,21 +10,18 @@ import type { NotificationItem } from "./notifications-types";
  * reuses the same list+detail UI meetings already has rather than building
  * one.
  *
- * `taskId`/`expenseId`/`reportId`/`messageId` currently resolve to their
- * feature's general list/landing page only, not the specific item - those
- * features use a Kanban board / a channel-scoped thread / a filterable list
- * rather than meetings' simple list+detail split, so a precise per-item deep
- * link is a separate, larger piece of work than this fix covers. Still
- * strictly better than the previous "notifications are never clickable at
- * all" state.
+ * `taskId` opens that task's own page, and `reportId` opens the reports
+ * page with that report selected. `expenseId`/`messageId` still resolve to
+ * their feature's general landing page only.
  */
 export function notificationHref(item: NotificationItem): Route | null {
   if (item.meetingId) {
     return `/meetings?meetingId=${encodeURIComponent(item.meetingId)}` as Route;
   }
-  if (item.taskId) return "/tasks" as Route;
+  if (item.taskId) return `/tasks/${encodeURIComponent(item.taskId)}` as Route;
   if (item.expenseId) return "/expenses" as Route;
-  if (item.reportId) return "/reports" as Route;
+  if (item.reportId)
+    return `/reports?report=${encodeURIComponent(item.reportId)}` as Route;
   if (item.messageId) return "/discuss/dm" as Route;
   if (item.eventId) return "/events";
   if (item.partnerId) return "/partners";

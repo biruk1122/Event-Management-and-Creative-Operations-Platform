@@ -15,16 +15,11 @@ import type { DispatchView } from "../sms/sms.repository.js";
 import { SmsService } from "../sms/sms.service.js";
 import { smsTitle } from "../sms/templates.js";
 
-/** The roles that review submitted reports. Matched by name, as the task module does. */
-const REVIEW_ROLE_NAMES = ["Super Admin", "Admin"];
-
-/** Active users holding a system Super Admin or Admin role. */
-function activeReviewerWhere(): Prisma.UserWhereInput {
+/** Active users holding the system Super Admin role (final review authority). */
+function activeSuperAdminWhere(): Prisma.UserWhereInput {
   return {
     status: UserAccountStatus.ACTIVE,
-    roleAssignment: {
-      role: { isSystem: true, name: { in: REVIEW_ROLE_NAMES } },
-    },
+    roleAssignment: { role: { isSystem: true, name: "Super Admin" } },
   };
 }
 
@@ -36,9 +31,9 @@ interface SmsRecipient {
 }
 
 /**
- * Report SMS: the submission notice. When a report is submitted, every active
- * Super Admin and Admin is texted, plus the designated recipient if there is
- * one. Legacy reports without a designated recipient still reach the admins.
+ * Report SMS: the submission notice. When a report is submitted, only the
+ * person it was addressed to is texted - never every Admin. A legacy report
+ * without a designated recipient falls back to the active Super Admins.
  *
  * Recipients are excluded when they are inactive, when their number is missing
  * or invalid, or when they are the report's author. Each recipient's message is
@@ -129,8 +124,8 @@ export class ReportsSmsService implements OnModuleInit {
   }
 
   /**
-   * The people texted about a submission: active Super Admins and Admins and
-   * the designated recipient, deduplicated, without the author, and only those
+   * The people texted about a submission: the designated recipient, or the
+   * active Super Admins when there is none. Never the author, and only people
    * with a valid Ethiopian mobile number.
    */
   private async submissionRecipients(
@@ -144,10 +139,12 @@ export class ReportsSmsService implements OnModuleInit {
       firstName: true,
       lastName: true,
     } as const;
-    const reviewers = await tx.user.findMany({
-      where: { AND: [activeReviewerWhere(), { id: { not: authorId } }] },
-      select,
-    });
+    const fallback = designatedRecipientId
+      ? []
+      : await tx.user.findMany({
+          where: { AND: [activeSuperAdminWhere(), { id: { not: authorId } }] },
+          select,
+        });
     const designated =
       designatedRecipientId && designatedRecipientId !== authorId
         ? await tx.user.findFirst({
@@ -159,7 +156,7 @@ export class ReportsSmsService implements OnModuleInit {
           })
         : null;
     const byId = new Map<string, SmsRecipient>();
-    for (const user of [...reviewers, ...(designated ? [designated] : [])]) {
+    for (const user of [...fallback, ...(designated ? [designated] : [])]) {
       byId.set(user.id, user);
     }
     return [...byId.values()].filter(
@@ -191,8 +188,8 @@ export class ReportsSmsService implements OnModuleInit {
 
   /**
    * Send-time rule. The report must still be pending from this submission, and
-   * the recipient must still be the designated recipient or an active reviewer,
-   * and not the author.
+   * the recipient must still be the designated recipient (or, for a legacy
+   * report with none, an active Super Admin), and not the author.
    */
   private async checkSubmitted(message: DispatchView): Promise<string | null> {
     if (!message.sourceId) return "REPORT_REMOVED";
@@ -222,8 +219,9 @@ export class ReportsSmsService implements OnModuleInit {
     if (!recipient || recipient === report.authorId)
       return "RECIPIENT_NOT_ELIGIBLE";
     if (recipient === report.reportToId) return null;
+    if (report.reportToId !== null) return "RECIPIENT_NOT_ELIGIBLE";
     const reviewer = await this.db.user.findFirst({
-      where: { AND: [{ id: recipient }, activeReviewerWhere()] },
+      where: { AND: [{ id: recipient }, activeSuperAdminWhere()] },
       select: { id: true },
     });
     return reviewer ? null : "RECIPIENT_NOT_ELIGIBLE";

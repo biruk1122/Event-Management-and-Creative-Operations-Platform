@@ -4459,6 +4459,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/assignable-people": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List every Department Manager and Member the caller may assign a task to, across all departments */
+    get: operations["Tasks_listAssignablePeople_v1"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/eligible-assignees": {
     parameters: {
       query?: never;
@@ -9236,8 +9253,20 @@ export interface components {
       updatedAt: string;
       workspaceIds: string[];
     };
+    ReportEligibleRecipient: {
+      email: string;
+      firstName: string | null;
+      /** Format: uuid */
+      id: string;
+      lastName: string | null;
+      /**
+       * @description The recipient's role, shown beside their name in the picker.
+       * @enum {string}
+       */
+      role: "DEPARTMENT_MANAGER" | "ADMIN" | "SUPER_ADMIN";
+    };
     ReportEligibleRecipientsResponse: {
-      items: components["schemas"]["ReportPersonSummary"][];
+      items: components["schemas"]["ReportEligibleRecipient"][];
     };
     ReportFactsResponse: {
       activeProjectsNow: number | null;
@@ -10025,6 +10054,22 @@ export interface components {
       from: string;
       /** Format: date */
       toExclusive: string;
+    };
+    TaskAssignablePeopleResponse: {
+      items: components["schemas"]["TaskAssignablePerson"][];
+    };
+    TaskAssignablePerson: {
+      /** Format: uuid */
+      departmentId: string;
+      departmentName: string;
+      /** Format: email */
+      email: string;
+      firstName: string | null;
+      /** Format: uuid */
+      id: string;
+      lastName: string | null;
+      /** @enum {string} */
+      role: "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
     };
     TaskAssigneeResponse: {
       /** Format: date-time */
@@ -25697,6 +25742,8 @@ export interface operations {
         authorId?: string;
         departmentId?: string;
         workspaceId?: string;
+        /** @description Only reports addressed to the caller (the review inbox). Combine with status=SUBMITTED for reports awaiting review. */
+        toMe?: boolean;
         /** @description Inclusive lower bound on period start; requires periodTo. */
         periodFrom?: string;
         /** @description Inclusive upper bound on period start; requires periodFrom and may be at most 366 days after it. */
@@ -28913,6 +28960,52 @@ export interface operations {
       };
       /** @description Workspace or department not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  Tasks_listAssignablePeople_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskAssignablePeopleResponse"];
+        };
+      };
+      /** @description Invalid request fields, owner, progress, or schedule */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Missing permission, outside the resolved scope, or invalid CSRF token */
+      403: {
         headers: {
           [name: string]: unknown;
         };

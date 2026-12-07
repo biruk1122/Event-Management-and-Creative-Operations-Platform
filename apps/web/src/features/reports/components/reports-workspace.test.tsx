@@ -330,15 +330,91 @@ describe("ReportsWorkspace", () => {
         {...base}
         selectedId="report-1"
         detail={{ ...draft, nextWeekPlan: "Tour" }}
-        recipients={[{ id: "manager-1", name: "Morgan Manager" }]}
+        recipients={[
+          {
+            id: "manager-1",
+            name: "Morgan Manager",
+            role: "DEPARTMENT_MANAGER",
+          },
+          { id: "admin-1", name: "Ada Admin", role: "ADMIN" },
+          { id: "admin-2", name: "Abel Admin", role: "ADMIN" },
+        ]}
+        onSubmit={onSubmit}
+      />,
+    );
+    // Nothing is chosen for the author, even though one is a manager.
+    const submit = screen.getByRole("button", { name: "Submit for review" });
+    expect(submit).toBeDisabled();
+    const picker = screen.getByLabelText("Submit to");
+    expect(picker).toHaveValue("");
+    // Names and roles are shown, grouped by role.
+    expect(
+      screen.getByRole("option", {
+        name: "Morgan Manager (Department Manager)",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Abel Admin (Admin)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Admin" })).toBeInTheDocument();
+    await user.selectOptions(picker, "admin-2");
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(onSubmit).toHaveBeenCalledWith("report-1", "admin-2");
+  });
+
+  it("filters to reports waiting for the signed-in reviewer with one click", async () => {
+    const user = userEvent.setup();
+    const onFiltersChange = vi.fn();
+    render(<ReportsWorkspace {...base} onFiltersChange={onFiltersChange} />);
+    await user.click(
+      screen.getByRole("button", { name: "Awaiting my review" }),
+    );
+    expect(onFiltersChange).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "SUBMITTED", toMe: true }),
+    );
+  });
+
+  it("selects a lone Super Admin for an Admin's report, and a lone manager is still a choice", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const complete = {
+      ...detail,
+      status: "DRAFT" as const,
+      nextWeekPlan: "Tour",
+    };
+    const { rerender } = render(
+      <ReportsWorkspace
+        {...base}
+        selectedId="report-1"
+        detail={complete}
+        recipients={[{ id: "sa-1", name: "Sam Super", role: "SUPER_ADMIN" }]}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByText(/Will be submitted to Sam Super/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(onSubmit).toHaveBeenCalledWith("report-1", "sa-1");
+
+    rerender(
+      <ReportsWorkspace
+        {...base}
+        selectedId="report-1"
+        detail={complete}
+        recipients={[
+          {
+            id: "manager-1",
+            name: "Morgan Manager",
+            role: "DEPARTMENT_MANAGER",
+          },
+        ]}
         onSubmit={onSubmit}
       />,
     );
     expect(
-      screen.getByText(/Will be submitted to Morgan Manager/),
-    ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Submit for review" }));
-    expect(onSubmit).toHaveBeenCalledWith("report-1", "manager-1");
+      screen.getByRole("button", { name: "Submit for review" }),
+    ).toBeDisabled();
+    expect(screen.getByLabelText("Submit to")).toHaveValue("");
   });
 
   it("distinguishes list and detail failures, empty results, and success notices", () => {

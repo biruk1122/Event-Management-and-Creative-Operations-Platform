@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -77,7 +78,9 @@ export function ReportsManager({
   const kinds = readableKinds(access);
   const [filters, setFilters] = useState<ReportFilters>(INITIAL_FILTERS);
   const [page, setPage] = useState(1);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A notification link opens the page with `?report=<id>` already selected.
+  const linkedReportId = useSearchParams()?.get("report") ?? null;
+  const [selectedId, setSelectedId] = useState<string | null>(linkedReportId);
   const [notice, setNotice] = useState<Notice | null>(null);
   const requestInFlight = useRef(false);
   const [exporting, setExporting] = useState(false);
@@ -364,6 +367,7 @@ export function ReportsManager({
       recipients={(recipientsQuery.data ?? []).map((person) => ({
         id: person.id,
         name: reportPersonName(person),
+        role: person.role,
       }))}
       recipientsLoading={recipientsQuery.isPending && abilities.canSubmit}
       canConsolidate={access.role === "ADMIN"}

@@ -11,14 +11,20 @@ Manager / Event & Office Manager. Preserve this capitalization.
 ## Admin role (added October 2026)
 
 A fourth supported role, `ADMIN` (display name Admin), is the operational coordinator between
-Super Admin and the departments. It is an employee: it requires an active supported department and
-appears in the employee directory. Department membership does **not** restrict its coordination:
+Super Admin and the departments. It is an employee whose account is created with a department (shown on the profile for
+information). At runtime the department never limits it: an Admin with a department, with none, or
+with an unsupported one holds the same grants. Department membership does **not** restrict its coordination:
 it holds explicit organization-scope task/report/analytics grants, capped in code by
 `ADMIN_ORGANIZATION_PERMISSION_KEYS` in `department-access.policy.ts`
 (`constrainDepartmentGrants` strips any other organization or management grant). Only Super Admin
 assigns the role; Admin cannot manage users or roles, change their own role, or reach
 Super-Admin-only settings. Department Manager and Department Member rules are unchanged.
 Deployments must re-run `db:seed` to create the Admin role row and its grants.
+
+Reports: a Department Member sends a report to their department manager or to any active Admin;
+a Department Manager to any active Admin (or the overseeing manager, ADR 0008); an Admin to a Super
+Admin. The author always chooses. Only the chosen recipient, or Super Admin, can review or read a
+report routed through an Admin; other Admins do not see it.
 
 ## Department oversight (EVE-229, November 2026)
 

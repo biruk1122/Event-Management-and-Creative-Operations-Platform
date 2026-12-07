@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CreateTaskDialog,
   type AssignableDepartment,
+  type AssignablePerson,
   type RelatedOption,
 } from "./create-task-dialog";
 import type { Task, TaskPerson } from "../lib/tasks-types";
@@ -63,12 +64,14 @@ function renderDialog({
   onCreated = vi.fn(),
   departmentLocked = false,
   loadRelatedEvents,
+  loadAssignablePeople,
 }: {
   onCreate?: (...args: unknown[]) => Promise<Task>;
   onUploadAttachment?: (...args: unknown[]) => Promise<unknown>;
   onCreated?: (...args: unknown[]) => void;
   departmentLocked?: boolean;
   loadRelatedEvents?: (signal?: AbortSignal) => Promise<RelatedOption[]>;
+  loadAssignablePeople?: (signal?: AbortSignal) => Promise<AssignablePerson[]>;
 } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -86,6 +89,7 @@ function renderDialog({
         departmentLocked={departmentLocked}
         loadEligibleAssignees={loadEligibleAssignees}
         {...(loadRelatedEvents ? { loadRelatedEvents } : {})}
+        {...(loadAssignablePeople ? { loadAssignablePeople } : {})}
         onCreate={onCreate}
         onUploadAttachment={onUploadAttachment}
         onCreated={onCreated}
@@ -96,6 +100,61 @@ function renderDialog({
 }
 
 describe("CreateTaskDialog", () => {
+  it("offers Admin one organization-wide list grouped by department and takes the department from the person", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn(() => Promise.resolve(createdTask()));
+    const people: AssignablePerson[] = [
+      {
+        id: "user-2",
+        email: "sam@example.com",
+        firstName: "Sam",
+        lastName: "Ade",
+        departmentId: "dept-2",
+        departmentName: "Marketing",
+        role: "DEPARTMENT_MEMBER",
+      },
+      {
+        id: "user-1",
+        email: "maya@example.com",
+        firstName: "Maya",
+        lastName: "Chen",
+        departmentId: "dept-1",
+        departmentName: "Event Management",
+        role: "DEPARTMENT_MANAGER",
+      },
+    ];
+    renderDialog({
+      onCreate,
+      loadAssignablePeople: () => Promise.resolve(people),
+    });
+
+    // No separate department step: one list covers every department.
+    expect(
+      screen.queryByRole("combobox", { name: "Department" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: /Assign to/ }));
+    expect(await screen.findByText("Event Management")).toBeVisible();
+    expect(screen.getByText("Marketing")).toBeVisible();
+    expect(
+      screen.getByRole("option", { name: "Maya Chen (Department Manager)" }),
+    ).toBeVisible();
+    await user.click(
+      screen.getByRole("option", { name: "Sam Ade (Department Member)" }),
+    );
+
+    await user.type(screen.getByLabelText("Task name *"), "Cross-team poster");
+    await user.type(
+      screen.getByLabelText("Description *"),
+      "Design the poster.",
+    );
+    await user.type(screen.getByLabelText("Target date *"), "2026-12-01");
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ assigneeId: "user-2", departmentId: "dept-2" }),
+    );
+  });
+
   it("blocks submission and reports every missing required field", async () => {
     const user = userEvent.setup();
     const onCreate = vi.fn(() => Promise.resolve(createdTask()));

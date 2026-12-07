@@ -275,7 +275,9 @@ describe("report API", () => {
       nextDayPlan: "Prepare venue",
     });
     expect(edited.status).toBe(200);
-    const submitted = await as(member, "post", `${path}/submit`);
+    const submitted = await as(member, "post", `${path}/submit`).send({
+      reportToId: manager.id,
+    });
     expect(body<ReportBody>(submitted).status).toBe("SUBMITTED");
     expect(
       (
@@ -292,7 +294,13 @@ describe("report API", () => {
       status: "CHANGES_REQUESTED",
       reviews: [{ outcome: "CHANGES_REQUESTED" }],
     });
-    expect((await as(member, "post", `${path}/submit`)).status).toBe(409);
+    expect(
+      (
+        await as(member, "post", `${path}/submit`).send({
+          reportToId: manager.id,
+        })
+      ).status,
+    ).toBe(409);
 
     expect(
       (
@@ -301,7 +309,13 @@ describe("report API", () => {
         })
       ).status,
     ).toBe(200);
-    expect((await as(member, "post", `${path}/submit`)).status).toBe(200);
+    expect(
+      (
+        await as(member, "post", `${path}/submit`).send({
+          reportToId: manager.id,
+        })
+      ).status,
+    ).toBe(200);
     expect(
       body<ReportBody>(
         await as(reviewer, "post", `${path}/reviews`).send({
@@ -541,7 +555,13 @@ describe("report API", () => {
         })
       ).status,
     ).toBe(200);
-    expect((await as(member, "post", `${path}/submit`)).status).toBe(200);
+    expect(
+      (
+        await as(member, "post", `${path}/submit`).send({
+          reportToId: manager.id,
+        })
+      ).status,
+    ).toBe(200);
 
     expect((await as(member, "post", `${path}/start-review`)).status).toBe(403);
     const started = await as(reviewer, "post", `${path}/start-review`);

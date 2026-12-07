@@ -229,6 +229,13 @@ export function TasksManager({
           loadEligibleAssignees={(departmentId, signal) =>
             gateway.listEligibleAssignees(departmentId, signal)
           }
+          {...(canCreateTasksForAnyDepartment(access) &&
+          gateway.listAssignablePeople
+            ? {
+                loadAssignablePeople: (signal?: AbortSignal) =>
+                  gateway.listAssignablePeople(signal),
+              }
+            : {})}
           loadRelatedEvents={(signal) =>
             listEvents({ pageSize: 100 }, signal)
               .then((page) =>

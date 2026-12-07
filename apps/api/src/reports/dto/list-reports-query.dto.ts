@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsOptional,
@@ -35,6 +36,21 @@ export class ListReportsQueryDto {
   @IsOptional()
   @IsUUID()
   workspaceId?: string;
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      "Only reports addressed to the caller (the review inbox). Combine with status=SUBMITTED for reports awaiting review.",
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === "true" || value === true
+      ? true
+      : value === "false" || value === false
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  toMe?: boolean;
   @ApiPropertyOptional({
     format: "date",
     description: "Inclusive lower bound on period start; requires periodTo.",

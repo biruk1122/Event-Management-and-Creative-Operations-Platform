@@ -57,6 +57,7 @@ import {
   PaginatedTasksResponse,
   TaskChecklistItemResponse,
   TaskCommentResponse,
+  TaskAssignablePeopleResponse,
   TaskEligibleAssigneesResponse,
   TaskResponse,
 } from "./tasks.contracts.js";
@@ -137,6 +138,21 @@ export class TasksController {
       query.departmentId,
     );
     return { items };
+  }
+
+  @Get("assignable-people")
+  @RequirePermissions("task.create")
+  @ApiOperation({
+    summary:
+      "List every Department Manager and Member the caller may assign a task to, across all departments",
+  })
+  @ApiOkResponse({ type: TaskAssignablePeopleResponse })
+  async listAssignablePeople(
+    @Req() request: RequestWithContext,
+  ): Promise<TaskAssignablePeopleResponse> {
+    return {
+      items: await this.tasks.listAssignablePeople(actingUserId(request)),
+    };
   }
 
   @Get("eligible-recipients")

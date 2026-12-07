@@ -2,28 +2,32 @@ import type { PlatformRole } from "../common/security/department-access.policy.j
 
 /**
  * Pure rules for who a report is submitted to. Reports follow the reporting
- * chain Member -> Department Manager -> Admin -> Super Admin, but the
- * recipient is always an explicit, validated person - never "any Admin".
+ * chain Member -> Department Manager or Admin, Department Manager -> Admin,
+ * Admin -> Super Admin. The recipient is always an explicit, validated
+ * person - never inferred from a department and never "every Admin".
  *
- * - Department Member: their department's active manager.
- * - Department Manager: the active manager of the department that oversees
- *   theirs (EVE-229, ADR 0008; e.g. Promotion -> the Marketing Manager).
- *   Without an overseeing manager, the Admin Super Admin designated for that
- *   department (`Department.reportingAdminId`). With neither, the submission
- *   is refused rather than guessing.
+ * - Department Member: their department's active manager, or any active
+ *   Admin in the organization.
+ * - Department Manager: any active Admin, or (EVE-229, ADR 0008; e.g.
+ *   Promotion -> the Marketing Manager) the active manager of the department
+ *   that oversees theirs.
  * - Admin: a Super Admin. Auto-selected only when exactly one active Super
  *   Admin exists; with several, the author must choose explicitly.
  * - Super Admin (and accounts without a platform role) have nobody above
  *   them; their reports carry no recipient.
+ *
+ * A Member or Manager must always choose. Nothing is auto-selected for them,
+ * even when only one person is eligible, so a report never reaches an Admin
+ * the author did not pick.
  */
 export interface ReportRecipientContext {
   authorRole: PlatformRole | null;
   /** Active manager of the report's department, if any. */
   departmentManagerId: string | null;
-  /** Active Admin Super Admin designated for the report's department. */
-  reportingAdminId: string | null;
   /** Active manager of the department overseeing the report's department. */
   overseeingManagerId: string | null;
+  /** Every active Admin (organization-wide, whatever their department). */
+  activeAdminIds: readonly string[];
   activeSuperAdminIds: readonly string[];
 }
 
@@ -34,15 +38,18 @@ export type ReportRecipientResolution =
       reason: "not_designated" | "selection_required" | "ineligible";
     };
 
+function unique(ids: readonly (string | null)[]): string[] {
+  return [...new Set(ids.filter((id): id is string => id !== null))];
+}
+
 export function eligibleReportRecipients(
   context: ReportRecipientContext,
 ): string[] {
   switch (context.authorRole) {
     case "DEPARTMENT_MEMBER":
-      return context.departmentManagerId ? [context.departmentManagerId] : [];
+      return unique([context.departmentManagerId, ...context.activeAdminIds]);
     case "DEPARTMENT_MANAGER":
-      if (context.overseeingManagerId) return [context.overseeingManagerId];
-      return context.reportingAdminId ? [context.reportingAdminId] : [];
+      return unique([context.overseeingManagerId, ...context.activeAdminIds]);
     case "ADMIN":
       return [...context.activeSuperAdminIds];
     default:
@@ -64,8 +71,10 @@ export function resolveReportRecipient(
       : { ok: false, reason: "ineligible" };
   }
   if (eligible.length === 0) return { ok: false, reason: "not_designated" };
+  // Only an Admin's report to a single Super Admin is selected for them.
   const [only] = eligible;
-  if (eligible.length === 1 && only) return { ok: true, reportToId: only };
+  if (context.authorRole === "ADMIN" && eligible.length === 1 && only)
+    return { ok: true, reportToId: only };
   return { ok: false, reason: "selection_required" };
 }
 
