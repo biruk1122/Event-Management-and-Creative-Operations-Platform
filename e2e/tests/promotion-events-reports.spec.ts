@@ -73,6 +73,17 @@ async function promotedEvent(): Promise<{
   return { eventName, campaignName, startAt };
 }
 
+/** The author chooses who receives the report; nothing is pre-selected. This
+ * picks the Department Manager option from the "Submit to" list. */
+async function chooseDepartmentManager(page: Page): Promise<void> {
+  const picker = page.getByLabel("Submit to");
+  const value = await picker
+    .locator('optgroup[label="Department Manager"] option')
+    .first()
+    .getAttribute("value");
+  await picker.selectOption(value ?? "");
+}
+
 async function pageAs(browser: Browser, key: string): Promise<Page> {
   const context = await browser.newContext({
     storageState: authStatePath(key),
@@ -198,6 +209,9 @@ test("a campaign completion report goes to the Marketing Manager for review", as
   await form.getByRole("button", { name: "Save draft" }).click();
   await expect(form).toBeHidden();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  // The Marketing Manager (who oversees Promotion) is the Department Manager
+  // option; the author must pick it, nothing is chosen for them.
+  await chooseDepartmentManager(page);
   await page.getByRole("button", { name: "Submit for review" }).click();
   await expect(page.getByText("Submitted").first()).toBeVisible();
 

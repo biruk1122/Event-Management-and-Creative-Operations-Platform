@@ -37,6 +37,17 @@ function databaseUrl(): string {
   return process.env.DATABASE_URL;
 }
 
+/** The author chooses who receives the report; nothing is pre-selected. This
+ * picks the Department Manager option from the "Submit to" list. */
+async function chooseDepartmentManager(page: Page): Promise<void> {
+  const picker = page.getByLabel("Submit to");
+  const value = await picker
+    .locator('optgroup[label="Department Manager"] option')
+    .first()
+    .getAttribute("value");
+  await picker.selectOption(value ?? "");
+}
+
 async function csrfToken(page: Page): Promise<string> {
   const token = (await page.context().cookies()).find(
     (cookie) => cookie.name === "csrf_token",
@@ -324,6 +335,7 @@ test.describe("Reporting — end to end", () => {
         ).toHaveText(value);
       }
       await expectNoWcag22AaViolations(employee, "employee report detail");
+      await chooseDepartmentManager(employee);
       await employee.getByRole("button", { name: "Submit for review" }).click();
       await expect
         .poll(async () => {
@@ -433,6 +445,7 @@ test.describe("Reporting — end to end", () => {
           .getByRole("button", { name: report.title })
           .first()
           .click();
+        await chooseDepartmentManager(employee);
         await employee
           .getByRole("button", { name: "Submit for review" })
           .click();
@@ -496,6 +509,7 @@ test.describe("Reporting — end to end", () => {
           });
           await editForm.getByRole("button", { name: "Save draft" }).click();
           await expect(editForm).toBeHidden();
+          await chooseDepartmentManager(employee);
           await employee
             .getByRole("button", { name: "Submit for review" })
             .click();
