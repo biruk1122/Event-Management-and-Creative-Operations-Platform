@@ -92,10 +92,57 @@ describe("JitsiMeetingRoom", () => {
       />,
     );
     expect(
-      await screen.findByText(
-        "Could not connect to the meeting room. Try again.",
-      ),
+      await screen.findByText("Could not connect to the meeting room."),
     ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+    // A remote meeting server gets no local-certificate hint.
+    expect(
+      screen.queryByRole("link", { name: "Open local meeting server" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("retries loading the meeting room when Try again is pressed", async () => {
+    const user = userEvent.setup();
+    const { Api } = makeApi();
+    const loadExternalApi = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue(Api);
+    render(
+      <JitsiMeetingRoom
+        session={session}
+        meetingTitle="Weekly sync"
+        onLeave={vi.fn()}
+        canEndForEveryone={false}
+        onEndForEveryone={vi.fn()}
+        loadExternalApi={loadExternalApi}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(Api).toHaveBeenCalledTimes(1));
+    expect(loadExternalApi).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByText("Could not connect to the meeting room."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("points a local meeting server at its certificate step", async () => {
+    const loadExternalApi = vi.fn().mockRejectedValue(new Error("network"));
+    render(
+      <JitsiMeetingRoom
+        session={{ ...session, domain: "localhost:8443" }}
+        meetingTitle="Weekly sync"
+        onLeave={vi.fn()}
+        canEndForEveryone={false}
+        onEndForEveryone={vi.fn()}
+        loadExternalApi={loadExternalApi}
+      />,
+    );
+    const link = await screen.findByRole("link", {
+      name: "Open local meeting server",
+    });
+    expect(link).toHaveAttribute("href", "https://localhost:8443");
+    expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("shows End meeting for everyone only when the caller can end it", async () => {

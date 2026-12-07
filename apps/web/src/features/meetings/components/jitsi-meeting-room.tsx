@@ -9,7 +9,7 @@ import type { JitsiSession } from "../api/jitsi-gateway";
  * actually uses - kept narrow and local rather than depending on Jitsi's own
  * (unofficial, unpublished) type definitions. */
 export interface JitsiMeetApi {
-  addEventListener(event: string, listener: () => void): void;
+  addEventListener(event: string, listener: (event?: unknown) => void): void;
   executeCommand(command: string): void;
   dispose(): void;
 }
@@ -49,15 +49,41 @@ function loadExternalApiScript(
       script.async = true;
       script.onload = () => {
         if (window.JitsiMeetExternalAPI) resolve(window.JitsiMeetExternalAPI);
-        else reject(new Error("Jitsi external API script did not load"));
+        else {
+          script.remove();
+          reject(new Error("Jitsi external API script did not load"));
+        }
       };
-      script.onerror = () =>
+      script.onerror = () => {
+        script.remove();
         reject(new Error("Could not load the Jitsi meeting script"));
+      };
       document.head.append(script);
     },
   );
   scriptPromises.set(domain, promise);
+  // Do not keep a rejected load in the module cache; after a transient
+  // network or local certificate failure, the user needs to be able to retry.
+  void promise.catch(() => {
+    if (scriptPromises.get(domain) === promise) scriptPromises.delete(domain);
+  });
   return promise;
+}
+
+function getLocalJitsiOrigin(domain: string): string | null {
+  try {
+    const url = new URL(`https://${domain}`);
+    if (
+      url.hostname === "localhost" ||
+      url.hostname === "127.0.0.1" ||
+      url.hostname === "[::1]"
+    ) {
+      return url.origin;
+    }
+  } catch {
+    // Invalid server domains are handled by the normal connection error.
+  }
+  return null;
 }
 
 type RoomState = "loading-script" | "connecting" | "ready" | "error";
@@ -83,6 +109,7 @@ export function JitsiMeetingRoom({
   const containerRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<JitsiMeetApi | null>(null);
   const [state, setState] = useState<RoomState>("loading-script");
+  const [retryCount, setRetryCount] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenUnavailable, setFullscreenUnavailable] = useState(
     () => typeof document !== "undefined" && !document.fullscreenEnabled,
@@ -128,11 +155,16 @@ export function JitsiMeetingRoom({
 
   useEffect(() => {
     let cancelled = false;
+    let joinTimeout: number | undefined;
     loadExternalApiRef
       .current(session.domain)
       .then((Api) => {
         if (cancelled || !containerRef.current) return;
         setState("connecting");
+        let joined = false;
+        joinTimeout = window.setTimeout(() => {
+          if (!cancelled && !joined) setState("error");
+        }, 45_000);
         const api = new Api(session.domain, {
           roomName: session.roomName,
           parentNode: containerRef.current,
@@ -162,7 +194,16 @@ export function JitsiMeetingRoom({
         });
         apiRef.current = api;
         api.addEventListener("videoConferenceJoined", () => {
+          joined = true;
+          if (joinTimeout !== undefined) window.clearTimeout(joinTimeout);
           if (!cancelled) setState("ready");
+        });
+        api.addEventListener("errorOccurred", (event) => {
+          const error = event as { isFatal?: boolean } | undefined;
+          if (!cancelled && !joined && error?.isFatal) {
+            if (joinTimeout !== undefined) window.clearTimeout(joinTimeout);
+            setState("error");
+          }
         });
         api.addEventListener("videoConferenceLeft", () => onLeaveRef.current());
         api.addEventListener("readyToClose", () => onLeaveRef.current());
@@ -172,13 +213,20 @@ export function JitsiMeetingRoom({
       });
     return () => {
       cancelled = true;
+      if (joinTimeout !== undefined) window.clearTimeout(joinTimeout);
       // Always dispose, even if the script/API never finished loading - this
       // is the one line that prevents duplicate instances/memory leaks on
       // every remount (including React Strict Mode's dev double-invoke).
       apiRef.current?.dispose();
       apiRef.current = null;
     };
-  }, [session.domain, session.roomName, session.jwt, session.displayName]);
+  }, [
+    session.domain,
+    session.roomName,
+    session.jwt,
+    session.displayName,
+    retryCount,
+  ]);
 
   function leave() {
     apiRef.current?.executeCommand("hangup");
@@ -243,9 +291,37 @@ export function JitsiMeetingRoom({
         </p>
       ) : null}
       {state === "error" ? (
-        <p role="alert" className="text-destructive px-4 py-2 text-sm">
-          Could not connect to the meeting room. Try again.
-        </p>
+        <div role="alert" className="space-y-2 px-4 py-2 text-sm">
+          <p className="text-destructive">
+            Could not connect to the meeting room.
+          </p>
+          {getLocalJitsiOrigin(session.domain) ? (
+            <p className="text-muted-foreground">
+              For a local meeting server, open it once and accept the browser’s
+              certificate warning, then return here and retry. The server will
+              open in a new tab:{" "}
+              <a
+                className="text-primary underline underline-offset-4"
+                href={getLocalJitsiOrigin(session.domain) ?? undefined}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open local meeting server
+              </a>
+              .
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setState("loading-script");
+              setRetryCount((count) => count + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </div>
       ) : null}
       <div ref={containerRef} className="min-h-0 flex-1" />
     </div>
