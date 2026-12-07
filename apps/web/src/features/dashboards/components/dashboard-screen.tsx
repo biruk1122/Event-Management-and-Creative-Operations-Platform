@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -35,7 +34,8 @@ import {
 } from "../lib/dashboard-selection";
 import { DashboardWorkspace } from "./dashboard-workspace";
 import { dashboardContext } from "../lib/dashboard-context";
-import { DashboardHeader, DashboardIntro } from "./dashboard-intro";
+import { DashboardIntro } from "./dashboard-intro";
+import { DashboardHeaderSlot } from "./dashboard-parts";
 import styles from "./dashboard-workspace.module.css";
 type SavedDraft = {
   owner: string;
@@ -57,7 +57,9 @@ export function dashboardIdentity(access: DashboardAccess) {
       `:${access.role ?? "legacy"}:${access.department?.id ?? "none"}:${access.department?.active ?? false}`,
   ] as const;
 }
-export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
+export function DashboardScreen({
+  headerInPage = false,
+}: { headerInPage?: boolean } = {}) {
   // Match the server snapshot even when a previous route has warmed the client cache.
   const ready = useSyncExternalStore(
     subscribeToHydration,
@@ -128,7 +130,7 @@ export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
         access={null}
         audience="employee"
         accessStatus="checking"
-        intro={intro}
+        headerInPage={headerInPage}
       />
     );
   if (access.isError)
@@ -137,7 +139,7 @@ export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
         access={null}
         audience="employee"
         accessStatus="error"
-        intro={intro}
+        headerInPage={headerInPage}
         onCheckAccess={() => void access.refetch()}
       />
     );
@@ -147,11 +149,14 @@ export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
         access={null}
         audience="employee"
         accessStatus="signedOut"
-        intro={intro}
+        headerInPage={headerInPage}
       />
     );
   const header = (
-    <DashboardHeader intro={intro ?? <DashboardIntro access={access.data} />} />
+    <DashboardHeaderSlot
+      intro={<DashboardIntro access={access.data} />}
+      inPage={headerInPage}
+    />
   );
   if (denied)
     return (
@@ -187,7 +192,7 @@ export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
   return (
     <DashboardManager
       key={identity}
-      intro={intro}
+      headerInPage={headerInPage}
       access={access.data}
       onAuthorizationError={failClosed}
       savedDraft={draft}
@@ -196,13 +201,13 @@ export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
   );
 }
 function DashboardManager({
-  intro,
+  headerInPage,
   access,
   onAuthorizationError,
   savedDraft,
   onDraftChange,
 }: {
-  intro?: ReactNode;
+  headerInPage: boolean;
   access: DashboardAccess;
   onAuthorizationError: (error: DashboardRequestError) => void;
   savedDraft: SavedDraft | null;
@@ -249,7 +254,10 @@ function DashboardManager({
     if (authorizationError) onAuthorizationError(authorizationError);
   }, [authorizationError, onAuthorizationError]);
   const header = (
-    <DashboardHeader intro={intro ?? <DashboardIntro access={access} />} />
+    <DashboardHeaderSlot
+      intro={<DashboardIntro access={access} />}
+      inPage={headerInPage}
+    />
   );
   if (authorizationError)
     return (
@@ -302,7 +310,7 @@ function DashboardManager({
   return (
     <DashboardWorkspace
       key={dashboardUrl(selection)}
-      intro={intro}
+      headerInPage={headerInPage}
       alert={
         query.isError ? (
           <div role="alert" className={styles.notice}>

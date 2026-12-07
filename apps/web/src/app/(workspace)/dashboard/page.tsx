@@ -7,7 +7,11 @@ import {
   DashboardScreen,
   canEnter,
 } from "@/features/dashboards";
-import { DashboardIntro } from "@/features/dashboards/components/dashboard-intro";
+import {
+  DashboardHeader,
+  DashboardIntro,
+} from "@/features/dashboards/components/dashboard-intro";
+import styles from "@/features/dashboards/components/dashboard-workspace.module.css";
 import { createServerApi } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -18,27 +22,22 @@ export default async function DashboardPage() {
   });
   if (response.status === 401) redirect("/login?next=%2Fdashboard");
   if (!data) throw new Error("We could not check your permissions. Try again.");
-  // Server-rendered so the title and description are the first paint (LCP),
-  // not behind the client-side access and data fetch.
-  const intro = <DashboardIntro access={data} />;
   return (
     <main className="@container mx-auto w-full max-w-352 min-w-0 px-4 pt-7 pb-11 sm:px-9">
-      {canEnter(data, "management") || canEnter(data, "employee") ? (
-        <Suspense
-          fallback={
-            <DashboardWorkspace
-              access={null}
-              audience="employee"
-              accessStatus="checking"
-              intro={intro}
-            />
-          }
-        >
-          <DashboardScreen intro={intro} />
-        </Suspense>
-      ) : (
-        <DashboardWorkspace access={data} audience="employee" intro={intro} />
-      )}
+      <div className={styles.workspace}>
+        {/* Rendered once on the server and outside the client dashboard, so
+            the title and description are the first paint (LCP) and are never
+            remounted by access or data changes. The client portals the
+            header actions into its slot. */}
+        <DashboardHeader intro={<DashboardIntro access={data} />} slot />
+        {canEnter(data, "management") || canEnter(data, "employee") ? (
+          <Suspense fallback={<p role="status">Checking dashboard access…</p>}>
+            <DashboardScreen headerInPage />
+          </Suspense>
+        ) : (
+          <DashboardWorkspace access={data} audience="employee" headerInPage />
+        )}
+      </div>
     </main>
   );
 }

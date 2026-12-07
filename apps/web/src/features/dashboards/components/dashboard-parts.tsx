@@ -6,9 +6,11 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { components } from "@event-platform/api-client";
 import {
   Activity,
@@ -27,6 +29,7 @@ import {
 import { formatInZone } from "@/lib/app-timezone";
 import type { DashboardPanel } from "../lib/dashboard-presentation";
 import type { Tone } from "../lib/dashboard-layout";
+import { DashboardHeader, HEADER_ACTIONS_ID } from "./dashboard-intro";
 import styles from "./dashboard-workspace.module.css";
 
 type Schemas = components["schemas"];
@@ -137,6 +140,32 @@ export function longDay(value: string) {
   const read = (type: string) =>
     parts.find((part) => part.type === type)?.value ?? "";
   return `${read("weekday")}, ${read("day")} ${read("month")} ${read("year")}`;
+}
+
+/* ---------- Header ---------- */
+const noSubscription = () => () => {};
+/**
+ * Renders the dashboard header. With `inPage`, the page has already
+ * server-rendered the header (title and description), so only the actions
+ * are portalled into its slot once mounted; otherwise (standalone use, such
+ * as tests) a complete header is rendered here.
+ */
+export function DashboardHeaderSlot({
+  intro,
+  actions,
+  inPage,
+}: {
+  intro: ReactNode;
+  actions?: ReactNode;
+  inPage: boolean;
+}) {
+  const slot = useSyncExternalStore(
+    noSubscription,
+    () => (inPage ? document.getElementById(HEADER_ACTIONS_ID) : null),
+    () => null,
+  );
+  if (inPage) return slot && actions ? createPortal(actions, slot) : null;
+  return <DashboardHeader intro={intro} actions={actions} />;
 }
 
 /* ---------- Shared bits ---------- */

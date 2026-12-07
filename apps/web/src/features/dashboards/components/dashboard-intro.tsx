@@ -25,18 +25,32 @@ export function DashboardIntro({ access }: { access: CurrentAccess | null }) {
   );
 }
 
-/** The design's header card: intro on the left, actions on the right. */
+/** Where the client dashboard renders its header actions (a portal target). */
+export const HEADER_ACTIONS_ID = "dashboard-header-actions";
+
+/**
+ * The design's header card: intro on the left, actions on the right. The
+ * dashboard page renders it once on the server with an empty actions slot
+ * (`slot`), so access and data changes never remount the title and
+ * description (the LCP element); the client portals its actions into it.
+ */
 export function DashboardHeader({
   intro,
   actions,
+  slot = false,
 }: {
   intro: ReactNode;
   actions?: ReactNode;
+  slot?: boolean;
 }) {
   return (
     <header className={styles.header}>
       {intro}
-      {actions ? <div className={styles.headerActions}>{actions}</div> : null}
+      {slot ? (
+        <div id={HEADER_ACTIONS_ID} className={styles.headerActions} />
+      ) : actions ? (
+        <div className={styles.headerActions}>{actions}</div>
+      ) : null}
     </header>
   );
 }

@@ -31,8 +31,9 @@ import {
   type DashboardFilters,
 } from "../lib/dashboard-selection";
 import { AnalyticsMeasure } from "./dashboard-analytics";
-import { DashboardHeader, DashboardIntro } from "./dashboard-intro";
+import { DashboardIntro } from "./dashboard-intro";
 import {
+  DashboardHeaderSlot,
   KpiTile,
   SectionHead,
   SummaryRow,
@@ -54,8 +55,8 @@ export interface DashboardWorkspaceProps {
   access: DashboardAccess | null;
   audience: Audience;
   accessStatus?: "ready" | "checking" | "error" | "signedOut";
-  /** Server-rendered header intro (role pill, h1, description). */
-  intro?: ReactNode;
+  /** The page has server-rendered the header; only portal its actions. */
+  headerInPage?: boolean;
   /** A request-level failure shown under the controls. */
   alert?: ReactNode;
   panels?: Record<string, DashboardPanel>;
@@ -80,7 +81,7 @@ export function DashboardWorkspace({
   access,
   audience,
   accessStatus = "ready",
-  intro,
+  headerInPage = false,
   alert,
   panels = {},
   day = "",
@@ -128,12 +129,12 @@ export function DashboardWorkspace({
     }
   }, [filtersOpen]);
 
-  const headerIntro = intro ?? <DashboardIntro access={access} />;
+  const headerIntro = <DashboardIntro access={access} />;
 
   if (accessStatus !== "ready" || !access)
     return (
       <div className={styles.workspace}>
-        <DashboardHeader intro={headerIntro} />
+        <DashboardHeaderSlot intro={headerIntro} inPage={headerInPage} />
         <section
           aria-label="Dashboard access"
           className={cx(styles.panel, styles.section)}
@@ -165,7 +166,7 @@ export function DashboardWorkspace({
   if (!canEnter(access, audience))
     return (
       <div className={styles.workspace}>
-        <DashboardHeader intro={headerIntro} />
+        <DashboardHeaderSlot intro={headerIntro} inPage={headerInPage} />
         <section role="alert" className={styles.panel}>
           <h2 className={styles.sectionTitle}>
             {context?.scope === "Not assigned"
@@ -419,7 +420,11 @@ export function DashboardWorkspace({
       >
         Skip to dashboard results
       </a>
-      <DashboardHeader intro={headerIntro} actions={actions} />
+      <DashboardHeaderSlot
+        intro={headerIntro}
+        actions={actions}
+        inPage={headerInPage}
+      />
 
       {/* Section tabs + filters */}
       <section aria-label="Dashboard controls" className={styles.toolbar}>

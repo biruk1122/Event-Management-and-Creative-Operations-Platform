@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardWorkspace } from "./dashboard-workspace";
+import { DashboardHeader, DashboardIntro } from "./dashboard-intro";
 import {
   managementCards,
   employeeCards,
@@ -603,5 +604,40 @@ describe("dashboard presentation", () => {
     ).toHaveFocus();
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Stage lights");
     expect(screen.queryByText("Venue contract")).not.toBeInTheDocument();
+  });
+
+  it("fills the page's server-rendered header without remounting its title", () => {
+    const view = render(
+      <>
+        <DashboardHeader intro={<DashboardIntro access={management} />} slot />
+        <DashboardWorkspace
+          access={management}
+          audience="management"
+          accessStatus="checking"
+          headerInPage
+        />
+      </>,
+    );
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(
+      screen.queryByRole("button", { name: "Refresh dashboard" }),
+    ).not.toBeInTheDocument();
+    view.rerender(
+      <>
+        <DashboardHeader intro={<DashboardIntro access={management} />} slot />
+        <DashboardWorkspace
+          access={management}
+          audience="management"
+          headerInPage
+        />
+      </>,
+    );
+    // The same h1 node stays (it is the LCP element); only actions arrive.
+    expect(screen.getAllByRole("heading", { level: 1 })).toEqual([title]);
+    expect(
+      within(screen.getByRole("banner")).getByRole("button", {
+        name: "Refresh dashboard",
+      }),
+    ).toBeVisible();
   });
 });
