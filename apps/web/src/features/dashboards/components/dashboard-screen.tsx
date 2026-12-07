@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -34,6 +35,8 @@ import {
 } from "../lib/dashboard-selection";
 import { DashboardWorkspace } from "./dashboard-workspace";
 import { dashboardContext } from "../lib/dashboard-context";
+import { DashboardHeader, DashboardIntro } from "./dashboard-intro";
+import styles from "./dashboard-workspace.module.css";
 type SavedDraft = {
   owner: string;
   selection: string;
@@ -54,7 +57,7 @@ export function dashboardIdentity(access: DashboardAccess) {
       `:${access.role ?? "legacy"}:${access.department?.id ?? "none"}:${access.department?.active ?? false}`,
   ] as const;
 }
-export function DashboardScreen() {
+export function DashboardScreen({ intro }: { intro?: ReactNode } = {}) {
   // Match the server snapshot even when a previous route has warmed the client cache.
   const ready = useSyncExternalStore(
     subscribeToHydration,
@@ -125,6 +128,7 @@ export function DashboardScreen() {
         access={null}
         audience="employee"
         accessStatus="checking"
+        intro={intro}
       />
     );
   if (access.isError)
@@ -133,6 +137,7 @@ export function DashboardScreen() {
         access={null}
         audience="employee"
         accessStatus="error"
+        intro={intro}
         onCheckAccess={() => void access.refetch()}
       />
     );
@@ -142,15 +147,22 @@ export function DashboardScreen() {
         access={null}
         audience="employee"
         accessStatus="signedOut"
+        intro={intro}
       />
     );
+  const header = (
+    <DashboardHeader intro={intro ?? <DashboardIntro access={access.data} />} />
+  );
   if (denied)
     return (
-      <div role="alert" className="space-y-3">
-        <p>{denied.message}</p>
-        <Button onClick={() => void access.refetch()}>
-          Check access again
-        </Button>
+      <div className={styles.workspace}>
+        {header}
+        <div role="alert" className={styles.panel}>
+          <p>{denied.message}</p>
+          <Button className="self-start" onClick={() => void access.refetch()}>
+            Check access again
+          </Button>
+        </div>
       </div>
     );
   if (
@@ -158,23 +170,24 @@ export function DashboardScreen() {
     !canEnter(access.data, "employee")
   )
     return (
-      <section
-        role="alert"
-        className="bg-card space-y-3 rounded-2xl border p-6"
-      >
-        <h2 className="text-xl font-semibold">
-          {dashboardContext(access.data)?.title ??
-            "Dashboard access unavailable"}
-        </h2>
-        <p className="text-muted-foreground">
-          {dashboardContext(access.data)?.description ??
-            "You do not have access to dashboards."}
-        </p>
-      </section>
+      <div className={styles.workspace}>
+        {header}
+        <section role="alert" className={styles.panel}>
+          <h2 className={styles.sectionTitle}>
+            {dashboardContext(access.data)?.title ??
+              "Dashboard access unavailable"}
+          </h2>
+          <p>
+            {dashboardContext(access.data)?.description ??
+              "You do not have access to dashboards."}
+          </p>
+        </section>
+      </div>
     );
   return (
     <DashboardManager
       key={identity}
+      intro={intro}
       access={access.data}
       onAuthorizationError={failClosed}
       savedDraft={draft}
@@ -183,11 +196,13 @@ export function DashboardScreen() {
   );
 }
 function DashboardManager({
+  intro,
   access,
   onAuthorizationError,
   savedDraft,
   onDraftChange,
 }: {
+  intro?: ReactNode;
   access: DashboardAccess;
   onAuthorizationError: (error: DashboardRequestError) => void;
   savedDraft: SavedDraft | null;
@@ -233,17 +248,30 @@ function DashboardManager({
   useEffect(() => {
     if (authorizationError) onAuthorizationError(authorizationError);
   }, [authorizationError, onAuthorizationError]);
+  const header = (
+    <DashboardHeader intro={intro ?? <DashboardIntro access={access} />} />
+  );
   if (authorizationError)
-    return <p role="alert">{authorizationError.message}</p>;
+    return (
+      <div className={styles.workspace}>
+        {header}
+        <p role="alert" className={styles.panel}>
+          {authorizationError.message}
+        </p>
+      </div>
+    );
   if (!allowed || error)
     return (
-      <div role="alert" className="space-y-3">
-        <p>
-          {error ?? "You do not have access to the requested dashboard view."}
-        </p>
-        <Link href="/dashboard" className="underline">
-          Reset dashboard filters and view
-        </Link>
+      <div className={styles.workspace}>
+        {header}
+        <div role="alert" className={styles.panel}>
+          <p>
+            {error ?? "You do not have access to the requested dashboard view."}
+          </p>
+          <Link href="/dashboard" className="underline">
+            Reset dashboard filters and view
+          </Link>
+        </div>
       </div>
     );
   const catalogue = audience === "management" ? managementCards : employeeCards;
@@ -272,59 +300,62 @@ function DashboardManager({
     });
   };
   return (
-    <div className="space-y-4">
-      {query.isError ? (
-        <div role="alert">
-          <p>
-            {query.error instanceof DashboardRequestError
-              ? query.error.message
-              : "The dashboard service could not be reached. Try again."}
-          </p>
-          {query.error instanceof DashboardRequestError &&
-          query.error.requestId ? (
-            <p className="text-sm break-all">
-              Support reference: {query.error.requestId}
+    <DashboardWorkspace
+      key={dashboardUrl(selection)}
+      intro={intro}
+      alert={
+        query.isError ? (
+          <div role="alert" className={styles.notice}>
+            <p>
+              {query.error instanceof DashboardRequestError
+                ? query.error.message
+                : "The dashboard service could not be reached. Try again."}
             </p>
-          ) : null}
-        </div>
-      ) : null}
-      <DashboardWorkspace
-        key={dashboardUrl(selection)}
-        access={access}
-        audience={audience}
-        panels={panels}
-        day={data?.day ?? filters.day}
-        filters={filters}
-        {...(savedDraft?.owner === owner && savedDraft.selection === draftKey
-          ? { initialDraft: savedDraft.filters }
-          : {})}
-        onDraftChange={saveDraft}
-        staleKeys={
-          data && (query.isFetching || query.isError)
-            ? Object.keys(data.cards)
-            : []
-        }
-        refreshing={query.isFetching}
-        notice={notice}
-        onApply={(next) => {
-          setNotice("");
-          router.push(dashboardUrl({ audience, filters: next }), {
-            scroll: false,
-          });
-        }}
-        onAudienceChange={(next) => {
-          setNotice("");
-          router.push(
-            dashboardUrl({
-              audience: next,
-              filters: defaultDashboardFilters(),
-            }),
-            { scroll: false },
-          );
-        }}
-        onRefresh={refresh}
-        onRetry={refresh}
-      />
-    </div>
+            {query.error instanceof DashboardRequestError &&
+            query.error.requestId ? (
+              <p className="text-sm break-all">
+                Support reference: {query.error.requestId}
+              </p>
+            ) : null}
+          </div>
+        ) : null
+      }
+
+      access={access}
+      asOf={data?.asOf}
+      audience={audience}
+      panels={panels}
+      day={data?.day ?? filters.day}
+      filters={filters}
+      {...(savedDraft?.owner === owner && savedDraft.selection === draftKey
+        ? { initialDraft: savedDraft.filters }
+        : {})}
+      onDraftChange={saveDraft}
+      staleKeys={
+        data && (query.isFetching || query.isError)
+          ? Object.keys(data.cards)
+          : []
+      }
+      refreshing={query.isFetching}
+      notice={notice}
+      onApply={(next) => {
+        setNotice("");
+        router.push(dashboardUrl({ audience, filters: next }), {
+          scroll: false,
+        });
+      }}
+      onAudienceChange={(next) => {
+        setNotice("");
+        router.push(
+          dashboardUrl({
+            audience: next,
+            filters: defaultDashboardFilters(),
+          }),
+          { scroll: false },
+        );
+      }}
+      onRefresh={refresh}
+      onRetry={refresh}
+    />
   );
 }

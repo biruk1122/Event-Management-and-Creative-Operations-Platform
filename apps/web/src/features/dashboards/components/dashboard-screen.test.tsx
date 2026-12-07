@@ -108,6 +108,10 @@ function setup(navigation = false) {
   );
   return client;
 }
+/** Filters are collapsed by default in the approved design. */
+async function openFilters(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: /^Filters/ }));
+}
 const calls = () =>
   state.get.mock.calls.filter(([path]) => path.includes("/dashboards/"));
 describe("live dashboard integration", () => {
@@ -117,8 +121,9 @@ describe("live dashboard integration", () => {
       const client = setup();
       await screen.findByText("17");
       const user = userEvent.setup();
+      await openFilters(user);
       await user.type(
-        screen.getByLabelText("Promotion campaign UUID (optional)"),
+        screen.getByLabelText("Promotion campaign UUID"),
         "draft-campaign",
       );
       await user.clear(screen.getByLabelText("Items per list (1–10)"));
@@ -133,9 +138,9 @@ describe("live dashboard integration", () => {
       await waitFor(() =>
         expect(calls()).toHaveLength(trigger === "focus" ? 1 : 2),
       );
-      expect(
-        screen.getByLabelText("Promotion campaign UUID (optional)"),
-      ).toHaveValue("draft-campaign");
+      expect(screen.getByLabelText("Promotion campaign UUID")).toHaveValue(
+        "draft-campaign",
+      );
       expect(screen.getByLabelText("Items per list (1–10)")).toHaveValue(8);
       expect(calls().at(-1)?.[1].params.query).toMatchObject({ limit: 5 });
       expect(
@@ -172,11 +177,12 @@ describe("live dashboard integration", () => {
     setup();
     await screen.findByText("17");
     const user = userEvent.setup();
+    await openFilters(user);
     await user.clear(screen.getByLabelText("Items per list (1–10)"));
     await user.type(screen.getByLabelText("Items per list (1–10)"), "10");
     await user.type(screen.getByLabelText("Cohort start (EAT)"), "2026-09-01");
     await user.type(
-      screen.getByLabelText("Cohort end, excluded (EAT)"),
+      screen.getByLabelText("Cohort end, excl. (EAT)"),
       "2026-10-01",
     );
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
@@ -188,6 +194,8 @@ describe("live dashboard integration", () => {
       }),
     );
     await screen.findByText("17");
+    // Applying navigates to the new selection, which collapses Filters.
+    await openFilters(user);
     await user.selectOptions(
       screen.getByLabelText("Dashboard view"),
       "employee",

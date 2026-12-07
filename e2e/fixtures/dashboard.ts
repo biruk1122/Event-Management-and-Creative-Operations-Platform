@@ -16,6 +16,13 @@ export function cardByTitle(page: Page, title: string): Locator {
     .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 }
 
+/** Opens the dashboard's Filters panel, which is collapsed by default. */
+export async function openDashboardFilters(page: Page): Promise<void> {
+  const toggle = page.getByRole("button", { name: /^Filters ·/ });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true")
+    await toggle.click();
+}
+
 /**
  * Scopes queries to the Analytics page's single-measure dropdown's own
  * filter form - a labelled `<form>`, exposed with role "form". Needed once
