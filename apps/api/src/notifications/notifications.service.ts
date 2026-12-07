@@ -84,6 +84,10 @@ import {
   taskSubmittedContent,
   taskReportToAssignedContent,
   taskBlockedContent,
+  taskAcceptedContent,
+  taskStartedContent,
+  taskCommentedContent,
+  taskProgressUpdatedContent,
   taskReviewerChangedContent,
   taskRejectedContent,
   todoReminderContent,
@@ -242,6 +246,34 @@ export class NotificationsService {
         return;
       case "task.reviewer_changed":
         await this.processTaskParticipantEvent(event);
+        return;
+      case "task.accepted":
+        await this.processTaskResponseEvent(
+          event,
+          NotificationType.TASK_ACCEPTED,
+          taskAcceptedContent,
+        );
+        return;
+      case "task.started":
+        await this.processTaskResponseEvent(
+          event,
+          NotificationType.TASK_STARTED,
+          taskStartedContent,
+        );
+        return;
+      case "task.commented":
+        await this.processTaskResponseEvent(
+          event,
+          NotificationType.TASK_COMMENTED,
+          taskCommentedContent,
+        );
+        return;
+      case "task.progress_updated":
+        await this.processTaskResponseEvent(
+          event,
+          NotificationType.TASK_PROGRESS_UPDATED,
+          taskProgressUpdatedContent,
+        );
         return;
       case "talent.assigned":
       case "talent.assignment_cancelled":
@@ -448,6 +480,37 @@ export class NotificationsService {
       recipientUserId
     )
       return;
+    if (!(await this.repository.isUserActive(recipientUserId))) return;
+    const task = await this.repository.getTask(event.resourceId);
+    if (!task) return;
+    const content = contentFor(task.title);
+    await this.createAndPublish({
+      recipientUserId,
+      type,
+      sourceEventId: event.id,
+      occurrenceKey: event.id,
+      title: content.title,
+      body: content.body,
+      taskId: event.resourceId,
+    });
+  }
+
+  /**
+   * An assignee response (accepted, started, commented, milestone progress)
+   * reaches one person per outbox event, chosen when the action was recorded:
+   * the assigner, the reviewer, or the assignees for someone else comment.
+   * Never the person who acted; each event is keyed once, so a retry cannot
+   * notify twice.
+   */
+  private async processTaskResponseEvent(
+    event: OutboxEventEnvelope,
+    type: NotificationType,
+    contentFor: (taskTitle: string) => NotificationContent,
+  ): Promise<void> {
+    const payload = event.payload as { recipientUserId?: string } | null;
+    const recipientUserId = payload?.recipientUserId;
+    if (!recipientUserId || !event.resourceId) return;
+    if (recipientUserId === event.actorUserId) return;
     if (!(await this.repository.isUserActive(recipientUserId))) return;
     const task = await this.repository.getTask(event.resourceId);
     if (!task) return;

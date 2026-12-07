@@ -35,6 +35,8 @@ export interface TaskPersonRecord {
 
 export interface TaskAssigneeRecord extends TaskPersonRecord {
   assignedAt: Date;
+  /** When this assignee accepted the task; null until they do. */
+  acceptedAt: Date | null;
 }
 
 export interface TaskChecklistItemRecord {
@@ -74,6 +76,9 @@ export interface TaskRecord {
    * that predate per-task recipients (they keep the earlier review rule). */
   reportTo: TaskPersonRecord | null;
   reportToPinned: boolean;
+  /** When the task was approved as complete; null on older rows. */
+  completedAt: Date | null;
+  completionNote: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -210,7 +215,11 @@ const TASK_SELECT = {
   startAt: true,
   dueAt: true,
   assignments: {
-    select: { assignedAt: true, user: { select: PERSON_SELECT } },
+    select: {
+      assignedAt: true,
+      acceptedAt: true,
+      user: { select: PERSON_SELECT },
+    },
   },
   checklistItems: {
     select: CHECKLIST_SELECT,
@@ -225,6 +234,8 @@ const TASK_SELECT = {
   reportToId: true,
   reportTo: { select: PERSON_SELECT },
   reportToPinned: true,
+  completedAt: true,
+  completionNote: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -307,6 +318,7 @@ function toTaskRecord(raw: RawTask): TaskRecord {
       .map((assignment) => ({
         ...assignment.user,
         assignedAt: assignment.assignedAt,
+        acceptedAt: assignment.acceptedAt,
       }))
       .sort(byPerson),
     checklistItems: raw.checklistItems.map(toChecklistItemRecord),
@@ -316,6 +328,8 @@ function toTaskRecord(raw: RawTask): TaskRecord {
     relatedCampaign: raw.relatedCampaign,
     reportTo: raw.reportTo,
     reportToPinned: raw.reportToPinned,
+    completedAt: raw.completedAt,
+    completionNote: raw.completionNote,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -1078,6 +1092,105 @@ export class TasksRepository {
     });
   }
 
+  /** Records the actor's acceptance of a task they are assigned, once. Returns
+   * true when it was newly recorded. */
+  private async markAccepted(
+    tx: Prisma.TransactionClient,
+    taskId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const changed = await tx.taskAssignment.updateMany({
+      where: { taskId, userId, acceptedAt: null },
+      data: { acceptedAt: new Date() },
+    });
+    if (changed.count !== 1) return false;
+    await tx.taskActivity.create({
+      data: { taskId, actorId: userId, type: TaskActivityType.ACCEPTED },
+    });
+    return true;
+  }
+
+  /**
+   * Tells the right people about an assignee's response, one outbox event per
+   * recipient (de-duplicated, never the person acting). When an assignee acts,
+   * the recipients are whoever assigned them and the task's reviewer. When
+   * someone else comments, the assignees hear about it (and the reviewer).
+   */
+  private async notifyTaskResponse(
+    tx: Prisma.TransactionClient,
+    taskId: string,
+    actorId: string,
+    name:
+      | "task.accepted"
+      | "task.started"
+      | "task.commented"
+      | "task.progress_updated",
+    requestId?: string,
+    notifyAssigneesWhenActorIsNot = false,
+  ): Promise<void> {
+    const task = await tx.task.findUnique({
+      where: { id: taskId },
+      select: {
+        workspaceId: true,
+        reportToId: true,
+        assignments: { select: { userId: true, assignedById: true } },
+      },
+    });
+    if (!task) return;
+    const recipients = new Set<string>();
+    const own = task.assignments.find((a) => a.userId === actorId);
+    if (own) {
+      if (own.assignedById) recipients.add(own.assignedById);
+      if (task.reportToId) recipients.add(task.reportToId);
+    } else if (notifyAssigneesWhenActorIsNot) {
+      for (const a of task.assignments) recipients.add(a.userId);
+      if (task.reportToId) recipients.add(task.reportToId);
+    }
+    recipients.delete(actorId);
+    for (const recipientUserId of recipients) {
+      await this.outbox.append(tx, {
+        name,
+        version: 1,
+        actorKind: OutboxActorKind.USER,
+        actorUserId: actorId,
+        ...(requestId ? { correlationId: requestId } : {}),
+        resourceType: "task",
+        resourceId: taskId,
+        ...(task.workspaceId ? { workspaceContext: task.workspaceId } : {}),
+        payload: { recipientUserId },
+        consumers: [{ consumerName: "notifications", consumerVersion: 1 }],
+      });
+    }
+  }
+
+  /** The assignee accepts the task. Idempotent: a second call changes nothing. */
+  async acceptTask(
+    id: string,
+    actorId: string,
+    visibility: TaskVisibility,
+    requestId: string,
+  ): Promise<TaskRecord | "forbidden" | null> {
+    if (!isUuid(id)) return null;
+    return this.db.$transaction(async (tx) => {
+      const access = await this.lockMutationAccess(tx, id, visibility);
+      if (access === "not_found") return null;
+      if (access === "forbidden") return "forbidden";
+      if (await this.markAccepted(tx, id, actorId))
+        await this.notifyTaskResponse(
+          tx,
+          id,
+          actorId,
+          "task.accepted",
+          requestId,
+        );
+      const task = await tx.task.findUnique({
+        where: { id },
+        select: TASK_SELECT,
+      });
+      return task ? toTaskRecord(task) : null;
+    });
+  }
+
   async setStatus(
     id: string,
     expected: TaskStatus,
@@ -1085,6 +1198,7 @@ export class TasksRepository {
     actorId: string,
     visibility: TaskVisibility,
     auditContext?: { action: SupportedAuditAction; requestId: string },
+    options: { completionNote?: string } = {},
   ): Promise<TaskRecord | "concurrent" | "forbidden" | null> {
     if (!isUuid(id)) return null;
     return this.db.$transaction(async (tx) => {
@@ -1093,9 +1207,26 @@ export class TasksRepository {
       if (access === "forbidden") return "forbidden";
       const changed = await tx.task.updateMany({
         where: { id, status: expected },
-        data: { status },
+        data: {
+          status,
+          ...(status === TaskStatus.UNDER_REVIEW &&
+          options.completionNote !== undefined
+            ? { completionNote: options.completionNote.trim() || null }
+            : {}),
+        },
       });
       if (changed.count !== 1) return "concurrent";
+      // Starting work is an implicit acceptance, and tells the assigner.
+      if (expected === TaskStatus.TODO && status === TaskStatus.IN_PROGRESS) {
+        await this.markAccepted(tx, id, actorId);
+        await this.notifyTaskResponse(
+          tx,
+          id,
+          actorId,
+          "task.started",
+          auditContext?.requestId,
+        );
+      }
       await tx.taskActivity.create({
         data: {
           taskId: id,
@@ -1223,6 +1354,19 @@ export class TasksRepository {
           details: json({ from, to }),
         },
       });
+      // Only milestones notify, never every tick: crossing halfway or done.
+      const previous = from ?? 0;
+      const current = to ?? 0;
+      if (
+        (previous < 50 && current >= 50) ||
+        (previous < 100 && current === 100)
+      )
+        await this.notifyTaskResponse(
+          tx,
+          taskId,
+          actorId,
+          "task.progress_updated",
+        );
     }
     const self = await tx.task.findUnique({
       where: { id: taskId },
@@ -1727,6 +1871,14 @@ export class TasksRepository {
           }),
         },
       });
+      await this.notifyTaskResponse(
+        tx,
+        input.taskId,
+        input.authorId,
+        "task.commented",
+        undefined,
+        true,
+      );
       return toCommentRecord(comment);
     });
   }
@@ -1757,7 +1909,12 @@ export class TasksRepository {
       if (access === "forbidden") return "forbidden";
       const changed = await tx.task.updateMany({
         where: { id: input.taskId, status: input.expectedStatus },
-        data: { status: input.targetStatus },
+        data: {
+          status: input.targetStatus,
+          // Set when approved as complete, cleared when reopened.
+          completedAt:
+            input.targetStatus === TaskStatus.COMPLETED ? new Date() : null,
+        },
       });
       if (changed.count !== 1) return "concurrent";
       const review = await tx.taskReview.create({

@@ -533,7 +533,7 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
       expect(
         (
           await as(marketingManager, "post", `${path}/comments`).send({
-            body: "x",
+            content: "x",
           })
         ).status,
       ).toBe(403);
@@ -656,7 +656,11 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
 
     it("sends the Promotion manager's report to the Marketing Manager, who reviews it", async () => {
       const path = await dailyReport(promotionManager, "2026-11-02");
-      const submitted = await as(promotionManager, "post", `${path}/submit`);
+      const submitted = await as(
+        promotionManager,
+        "post",
+        `${path}/submit`,
+      ).send({ reportToId: marketingManager.id });
       expect(submitted.status).toBe(200);
       expect(body<ReportBody>(submitted).reportToId).toBe(marketingManager.id);
 
@@ -690,7 +694,11 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
 
     it("lets the Marketing Manager read, but not review, a Promotion member's report", async () => {
       const path = await dailyReport(promotionMember, "2026-11-03");
-      const submitted = await as(promotionMember, "post", `${path}/submit`);
+      const submitted = await as(
+        promotionMember,
+        "post",
+        `${path}/submit`,
+      ).send({ reportToId: promotionManager.id });
       expect(body<ReportBody>(submitted).reportToId).toBe(promotionManager.id);
       expect((await as(marketingManager, "get", path)).status).toBe(200);
       expect(
@@ -723,7 +731,12 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
       });
       try {
         const path = await dailyReport(promotionManager, "2026-11-05");
-        const submitted = await as(promotionManager, "post", `${path}/submit`);
+        // No overseeing manager is left, so the manager chooses an Admin.
+        const submitted = await as(
+          promotionManager,
+          "post",
+          `${path}/submit`,
+        ).send({ reportToId: admin.id });
         expect(submitted.status).toBe(200);
         expect(body<ReportBody>(submitted).reportToId).toBe(admin.id);
       } finally {

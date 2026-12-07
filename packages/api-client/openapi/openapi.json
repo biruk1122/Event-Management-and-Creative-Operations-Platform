@@ -6979,6 +6979,10 @@
               "TASK_REPORT_TO_ASSIGNED",
               "TASK_BLOCKED",
               "TASK_REVIEWER_CHANGED",
+              "TASK_ACCEPTED",
+              "TASK_STARTED",
+              "TASK_COMMENTED",
+              "TASK_PROGRESS_UPDATED",
               "CREATIVE_REQUEST_SUBMITTED",
               "CREATIVE_REQUEST_ACCEPTED",
               "CREATIVE_REQUEST_DECLINED",
@@ -7114,6 +7118,10 @@
               "TASK_REPORT_TO_ASSIGNED",
               "TASK_BLOCKED",
               "TASK_REVIEWER_CHANGED",
+              "TASK_ACCEPTED",
+              "TASK_STARTED",
+              "TASK_COMMENTED",
+              "TASK_PROGRESS_UPDATED",
               "CREATIVE_REQUEST_SUBMITTED",
               "CREATIVE_REQUEST_ACCEPTED",
               "CREATIVE_REQUEST_DECLINED",
@@ -11147,6 +11155,16 @@
         },
         "type": "object"
       },
+      "SubmitTaskDto": {
+        "properties": {
+          "completionNote": {
+            "description": "The assignee's final note for the reviewer, saved with the submission.",
+            "maxLength": 5000,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "SupplierResponse": {
         "properties": {
           "category": {
@@ -11816,6 +11834,7 @@
           "type": {
             "enum": [
               "CREATED",
+              "ACCEPTED",
               "UPDATED",
               "ASSIGNEE_ADDED",
               "ASSIGNEE_REMOVED",
@@ -11923,6 +11942,12 @@
       },
       "TaskAssigneeResponse": {
         "properties": {
+          "acceptedAt": {
+            "description": "When this assignee accepted the task; null until they do.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "assignedAt": {
             "format": "date-time",
             "type": "string"
@@ -11944,7 +11969,14 @@
             "type": "string"
           }
         },
-        "required": ["id", "email", "firstName", "lastName", "assignedAt"],
+        "required": [
+          "id",
+          "email",
+          "firstName",
+          "lastName",
+          "assignedAt",
+          "acceptedAt"
+        ],
         "type": "object"
       },
       "TaskChecklistItemResponse": {
@@ -12140,6 +12172,17 @@
             },
             "type": "array"
           },
+          "completedAt": {
+            "description": "When the task was approved as complete. Null until then, and on tasks completed before this was recorded.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "completionNote": {
+            "description": "The assignee's final note submitted with the work.",
+            "nullable": true,
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -12314,6 +12357,8 @@
           "createdBy",
           "reportTo",
           "reportToPinned",
+          "completedAt",
+          "completionNote",
           "createdAt",
           "updatedAt",
           "subtaskSummary"
@@ -42597,6 +42642,83 @@
         "tags": ["Task management"]
       }
     },
+    "/api/v1/tasks/{id}/accept": {
+      "post": {
+        "operationId": "Tasks_accept_v1",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request fields, owner, progress, or schedule"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing permission, outside the resolved scope, or invalid CSRF token"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Task not found"
+          }
+        },
+        "security": [
+          {
+            "access_token": []
+          },
+          {
+            "csrf-token": []
+          }
+        ],
+        "summary": "Accept an assigned task (recorded once; the assigner is told)",
+        "tags": ["Task management"]
+      }
+    },
     "/api/v1/tasks/{id}/activity": {
       "get": {
         "operationId": "Tasks_listActivity_v1",
@@ -43982,6 +44104,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitTaskDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

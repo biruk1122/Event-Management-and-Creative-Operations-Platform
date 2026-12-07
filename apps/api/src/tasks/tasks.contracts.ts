@@ -25,6 +25,14 @@ export class TaskPersonSummary {
 export class TaskAssigneeResponse extends TaskPersonSummary {
   @ApiProperty({ format: "date-time" })
   assignedAt!: string;
+
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    nullable: true,
+    description: "When this assignee accepted the task; null until they do.",
+  })
+  acceptedAt!: string | null;
 }
 
 export class TaskChecklistItemResponse {
@@ -199,6 +207,22 @@ export class TaskResponse {
       "assignment by someone else does not replace it.",
   })
   reportToPinned!: boolean;
+
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    nullable: true,
+    description:
+      "When the task was approved as complete. Null until then, and on tasks completed before this was recorded.",
+  })
+  completedAt!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: "The assignee's final note submitted with the work.",
+  })
+  completionNote!: string | null;
 
   @ApiProperty({ format: "date-time" })
   createdAt!: string;

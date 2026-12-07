@@ -303,11 +303,30 @@ export async function transitionTask(id: string, status: TaskStatus) {
   return data;
 }
 
-export async function submitTask(id: string) {
+/** The assignee accepts a task; the assigner is told. Safe to repeat. */
+export async function acceptTask(id: string) {
+  const { data, error, response } = await browserApi.POST(
+    "/api/v1/tasks/{id}/accept",
+    { params: { path: { id } }, headers: headers() },
+  );
+  if (!data)
+    fail(response.status, error, "The task could not be accepted. Try again.");
+  return data;
+}
+
+export async function submitTask(
+  input: string | { id: string; completionNote?: string },
+) {
+  const { id, completionNote } =
+    typeof input === "string"
+      ? { id: input, completionNote: undefined }
+      : input;
+  const note = completionNote?.trim();
   const { data, error, response } = await browserApi.POST(
     "/api/v1/tasks/{id}/submit",
     {
       params: { path: { id } },
+      body: note ? { completionNote: note } : {},
       headers: headers(),
     },
   );

@@ -35,6 +35,7 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
           firstName: "Maya",
           lastName: "Chen",
           assignedAt: "2026-09-12T09:00:00.000Z",
+          acceptedAt: null,
         },
         {
           id: "c0c00000-0000-4000-8000-000000000002",
@@ -42,6 +43,7 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
           firstName: "Jon",
           lastName: "Baker",
           assignedAt: "2026-09-12T09:00:00.000Z",
+          acceptedAt: null,
         },
       ],
       createdBy: {
@@ -52,6 +54,8 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
       },
       createdAt: "2026-09-12T08:00:00.000Z",
       updatedAt: "2026-09-15T10:30:00.000Z",
+      completedAt: null,
+      completionNote: null,
     },
     {
       id: "a0a00000-0000-4000-8000-000000000002",
@@ -84,6 +88,8 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
       },
       createdAt: "2026-09-13T08:00:00.000Z",
       updatedAt: "2026-09-13T08:00:00.000Z",
+      completedAt: null,
+      completionNote: null,
     },
     {
       id: "a0a00000-0000-4000-8000-000000000003",
@@ -114,6 +120,7 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
           firstName: "Sam",
           lastName: "Ade",
           assignedAt: "2026-09-13T09:00:00.000Z",
+          acceptedAt: null,
         },
       ],
       createdBy: {
@@ -124,6 +131,8 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
       },
       createdAt: "2026-09-13T08:00:00.000Z",
       updatedAt: "2026-09-15T09:00:00.000Z",
+      completedAt: null,
+      completionNote: null,
     },
     {
       id: "a0a00000-0000-4000-8000-000000000004",
@@ -154,11 +163,14 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
           firstName: "Lina",
           lastName: "Owusu",
           assignedAt: "2026-09-11T09:00:00.000Z",
+          acceptedAt: null,
         },
       ],
       createdBy: null,
       createdAt: "2026-09-11T08:00:00.000Z",
       updatedAt: "2026-09-14T16:30:00.000Z",
+      completedAt: null,
+      completionNote: null,
     },
     {
       id: "a0a00000-0000-4000-8000-000000000005",
@@ -189,6 +201,7 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
           firstName: "Maya",
           lastName: "Chen",
           assignedAt: "2026-09-10T09:00:00.000Z",
+          acceptedAt: null,
         },
       ],
       createdBy: {
@@ -199,6 +212,8 @@ export const TASK_WORKSPACE_FIXTURE: TaskWorkspaceData = {
       },
       createdAt: "2026-09-10T08:00:00.000Z",
       updatedAt: "2026-09-14T15:00:00.000Z",
+      completedAt: null,
+      completionNote: null,
     },
   ],
   details: {},

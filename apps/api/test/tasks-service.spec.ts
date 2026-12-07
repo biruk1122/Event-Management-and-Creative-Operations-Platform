@@ -31,6 +31,8 @@ function makeTask(overrides: Partial<TaskRecord> = {}): TaskRecord {
     createdBy: null,
     reportTo: null,
     reportToPinned: false,
+    completedAt: null,
+    completionNote: null,
     taskNumber: 1,
     relatedEvent: null,
     relatedCampaign: null,
@@ -217,6 +219,7 @@ describe("TasksService", () => {
             firstName: null,
             lastName: null,
             assignedAt: new Date(),
+            acceptedAt: null,
           },
         ],
       }),
@@ -367,6 +370,7 @@ describe("TasksService", () => {
             firstName: null,
             lastName: null,
             assignedAt: new Date(),
+            acceptedAt: null,
           },
         ],
       }),
@@ -562,6 +566,7 @@ describe("TasksService", () => {
             firstName: null,
             lastName: null,
             assignedAt: new Date(),
+            acceptedAt: null,
           },
         ],
       }),
@@ -589,6 +594,7 @@ describe("TasksService", () => {
             firstName: null,
             lastName: null,
             assignedAt: new Date(),
+            acceptedAt: null,
           },
         ],
       }),
@@ -784,6 +790,7 @@ describe("TasksService", () => {
             firstName: null,
             lastName: null,
             assignedAt: new Date("2026-01-01T00:00:00.000Z"),
+            acceptedAt: null,
           },
         ],
       }),
@@ -823,6 +830,7 @@ describe("TasksService", () => {
             firstName: null,
             lastName: null,
             assignedAt: new Date("2026-01-01T00:00:00.000Z"),
+            acceptedAt: null,
           },
         ],
       }),
@@ -979,7 +987,13 @@ describe("TasksService", () => {
       repository.findVisibleById!.mockResolvedValue(
         makeTask({
           status: TaskStatus.UNDER_REVIEW,
-          assignees: [{ ...reviewerPerson("admin-2"), assignedAt: new Date() }],
+          assignees: [
+            {
+              ...reviewerPerson("admin-2"),
+              assignedAt: new Date(),
+              acceptedAt: null,
+            },
+          ],
         }),
       );
       repository.findRecipientCandidate!.mockResolvedValue(

@@ -934,10 +934,36 @@ export class TasksService implements AuditWorkspaceContextResolver {
     return this.persistStatus(task, target, actingUserId, visibility);
   }
 
+  /** The assignee accepts the task; recorded once and shown to the assigner. */
+  async accept(
+    actingUserId: string,
+    taskId: string,
+    requestId: string,
+  ): Promise<TaskResponse> {
+    const { task, visibility } = await this.mutationContext(
+      actingUserId,
+      taskId,
+      "task.update_status",
+      "assignee",
+    );
+    if (!task.assignees.some((assignee) => assignee.id === actingUserId))
+      throw permissionDenied();
+    const updated = await this.repository.acceptTask(
+      taskId,
+      actingUserId,
+      visibility,
+      requestId,
+    );
+    if (updated === "forbidden" || !updated)
+      this.mutationUnavailable(visibility, updated);
+    return toTaskResponse(updated);
+  }
+
   async submit(
     actingUserId: string,
     taskId: string,
     requestId: string,
+    completionNote?: string,
   ): Promise<TaskResponse> {
     const { task, visibility } = await this.mutationContext(
       actingUserId,
@@ -953,6 +979,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       actingUserId,
       visibility,
       { action: "task.submitted_for_review", requestId },
+      completionNote,
     );
   }
 
@@ -965,6 +992,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       action: "task.submitted_for_review";
       requestId: string;
     },
+    completionNote?: string,
   ): Promise<TaskResponse> {
     const updated = await this.repository.setStatus(
       task.id,
@@ -973,6 +1001,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       actorId,
       visibility,
       auditContext,
+      ...(completionNote === undefined ? [] : [{ completionNote }]),
     );
     if (updated === "concurrent") throw taskConcurrentChange();
     if (updated === "forbidden" || !updated)
@@ -1417,11 +1446,14 @@ function toTaskResponse(
       firstName: assignee.firstName,
       lastName: assignee.lastName,
       assignedAt: assignee.assignedAt.toISOString(),
+      acceptedAt: assignee.acceptedAt?.toISOString() ?? null,
     })),
     checklistItems: record.checklistItems.map(toChecklistItemResponse),
     createdBy: record.createdBy,
     reportTo: record.reportTo,
     reportToPinned: record.reportToPinned,
+    completedAt: record.completedAt?.toISOString() ?? null,
+    completionNote: record.completionNote,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
     subtaskSummary: subtaskSummary ?? null,

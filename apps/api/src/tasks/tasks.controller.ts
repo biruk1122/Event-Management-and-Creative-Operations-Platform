@@ -43,6 +43,7 @@ import { ListTaskFeedQueryDto } from "./dto/list-task-feed-query.dto.js";
 import { ListTasksQueryDto } from "./dto/list-tasks-query.dto.js";
 import { ChangeTaskReviewerDto } from "./dto/change-task-reviewer.dto.js";
 import { ReviewTaskDto } from "./dto/review-task.dto.js";
+import { SubmitTaskDto } from "./dto/submit-task.dto.js";
 import { ToggleTaskChecklistItemDto } from "./dto/toggle-task-checklist-item.dto.js";
 import { TransitionTaskDto } from "./dto/transition-task.dto.js";
 import {
@@ -287,8 +288,31 @@ export class TasksController {
   async submit(
     @Req() request: RequestWithContext,
     @Param("id") id: string,
+    @Body() body: SubmitTaskDto,
   ): Promise<TaskResponse> {
-    return this.tasks.submit(actingUserId(request), id, request.id);
+    return this.tasks.submit(
+      actingUserId(request),
+      id,
+      request.id,
+      body.completionNote,
+    );
+  }
+
+  @Post(":id/accept")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CsrfGuard)
+  @ApiSecurity("csrf-token")
+  @RequirePermissions("task.update_status")
+  @ApiOperation({
+    summary: "Accept an assigned task (recorded once; the assigner is told)",
+  })
+  @ApiOkResponse({ type: TaskResponse })
+  @ApiNotFoundResponse({ type: ProblemDetails, description: "Task not found" })
+  async accept(
+    @Req() request: RequestWithContext,
+    @Param("id") id: string,
+  ): Promise<TaskResponse> {
+    return this.tasks.accept(actingUserId(request), id, request.id);
   }
 
   @Get(":id/checklist-items")
