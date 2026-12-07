@@ -10099,7 +10099,7 @@ export interface components {
       id: string;
       lastName: string | null;
       /** @enum {string} */
-      role: "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+      role: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
     };
     TaskAssigneeResponse: {
       /**

@@ -40,6 +40,12 @@ import {
   type TaskType,
 } from "../lib/tasks-types";
 
+const ASSIGNABLE_ROLE_LABELS: Record<AssignablePerson["role"], string> = {
+  ADMIN: "Admin",
+  DEPARTMENT_MANAGER: "Department Manager",
+  DEPARTMENT_MEMBER: "Department Member",
+};
+
 function groupByDepartment(people: readonly AssignablePerson[]) {
   const groups = new Map<
     string,
@@ -74,7 +80,7 @@ export interface RelatedOption {
 export interface AssignablePerson extends TaskPerson {
   departmentId: string;
   departmentName: string;
-  role: "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+  role: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
 }
 
 export interface CreateTaskValues {
@@ -501,10 +507,7 @@ export function CreateTaskDialog({
                         {group.people.map((person) => (
                           <SelectItem key={person.id} value={person.id}>
                             {personName(person)} (
-                            {person.role === "DEPARTMENT_MANAGER"
-                              ? "Department Manager"
-                              : "Department Member"}
-                            )
+                            {ASSIGNABLE_ROLE_LABELS[person.role]})
                           </SelectItem>
                         ))}
                       </div>

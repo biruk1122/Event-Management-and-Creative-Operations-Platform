@@ -102,6 +102,57 @@ function renderDialog({
 }
 
 describe("CreateTaskDialog", () => {
+  it("lists Admin accounts for Super Admin, labelled by role, and creates the task in their department", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn(() => Promise.resolve(createdTask()));
+    const people: AssignablePerson[] = [
+      {
+        id: "admin-1",
+        email: "ada@example.com",
+        firstName: "Ada",
+        lastName: "Admin",
+        departmentId: "dept-2",
+        departmentName: "Marketing",
+        role: "ADMIN",
+      },
+      {
+        id: "user-1",
+        email: "maya@example.com",
+        firstName: "Maya",
+        lastName: "Chen",
+        departmentId: "dept-1",
+        departmentName: "Event Management",
+        role: "DEPARTMENT_MANAGER",
+      },
+    ];
+    renderDialog({
+      onCreate,
+      loadAssignablePeople: () => Promise.resolve(people),
+    });
+    await user.click(screen.getByRole("combobox", { name: /Assign to/ }));
+    expect(
+      await screen.findByRole("option", { name: "Ada Admin (Admin)" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("option", { name: "Maya Chen (Department Manager)" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("option", { name: "Ada Admin (Admin)" }));
+    await user.type(screen.getByLabelText("Task name *"), "Coordination plan");
+    await user.type(
+      screen.getByLabelText("Description *"),
+      "Plan the quarter.",
+    );
+    await user.type(screen.getByLabelText("Target date *"), "2026-12-01");
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assigneeId: "admin-1",
+        departmentId: "dept-2",
+      }),
+    );
+  });
+
   it("offers Admin one organization-wide list grouped by department and takes the department from the person", async () => {
     const user = userEvent.setup();
     const onCreate = vi.fn(() => Promise.resolve(createdTask()));

@@ -345,8 +345,8 @@ export class TaskAssignablePerson extends TaskPersonSummary {
   @ApiProperty()
   departmentName!: string;
 
-  @ApiProperty({ enum: ["DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"] })
-  role!: "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+  @ApiProperty({ enum: ["ADMIN", "DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"] })
+  role!: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
 }
 
 export class TaskAssignablePeopleResponse {

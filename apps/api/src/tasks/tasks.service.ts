@@ -839,15 +839,16 @@ export class TasksService implements AuditWorkspaceContextResolver {
    * Every person the caller may assign a task to, across all departments,
    * grouped client-side by department. Organization-scope callers only (Super
    * Admin and Admin); a Department Manager keeps the per-department list.
-   * Super Admin is never assignable, and Admin may assign only to Department
-   * Managers and Members (see `canAssignRole`).
+   * Super Admin is never assignable. Super Admin may assign to Admins; an
+   * Admin may assign only to Department Managers and Members (see
+   * `canAssignRole`).
    */
   async listAssignablePeople(actingUserId: string): Promise<
     Array<
       TaskPersonRecord & {
         departmentId: string;
         departmentName: string;
-        role: "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+        role: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
       }
     >
   > {
@@ -857,8 +858,13 @@ export class TasksService implements AuditWorkspaceContextResolver {
     const candidates = await this.repository.listAssignableCandidates();
     return candidates.flatMap(({ roleName, ...person }) => {
       const role = platformRole(roleName);
+      // `canAssignRole` decides who each caller may assign to: Super Admin
+      // may assign to an Admin, an Admin only to Managers and Members, and
+      // nobody to a Super Admin.
       if (
-        (role !== "DEPARTMENT_MANAGER" && role !== "DEPARTMENT_MEMBER") ||
+        (role !== "ADMIN" &&
+          role !== "DEPARTMENT_MANAGER" &&
+          role !== "DEPARTMENT_MEMBER") ||
         person.id === actingUserId ||
         !canAssignRole(actorRole, role)
       )

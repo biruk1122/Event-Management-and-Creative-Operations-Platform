@@ -401,18 +401,58 @@ describe("Admin organization-wide access, independent of the profile department"
     }
   });
 
-  it("lets Super Admin assign to Managers and Members, but never to Super Admin", async () => {
+  it("lists Admins for Super Admin, with their role, department and the Managers and Members, but never a Super Admin or the caller", async () => {
     const response = await as(
       superAdmin,
       "get",
       "/api/v1/tasks/assignable-people",
     );
     expect(response.status).toBe(200);
-    const ids = body<{ items: Array<{ id: string }> }>(response).items.map(
-      (person) => person.id,
+    const items = body<{
+      items: Array<{ id: string; role: string; departmentName: string }>;
+    }>(response).items;
+    const ids = items.map((person) => person.id);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        adminWithDepartment.id,
+        adminLegacyDepartment.id,
+        productionManager.id,
+        marketingMember.id,
+      ]),
     );
     expect(ids).not.toContain(superAdmin.id);
-    expect(ids).toContain(productionManager.id);
+    expect(items.find((p) => p.id === adminWithDepartment.id)).toMatchObject({
+      role: "ADMIN",
+      departmentName: "Manager / Event & Office Manager",
+    });
+  });
+
+  it("lets Super Admin create a task for an Admin chosen from that list, and nobody else may", async () => {
+    const list = await as(superAdmin, "get", "/api/v1/tasks/assignable-people");
+    const target = body<{
+      items: Array<{ id: string; role: string; departmentId: string }>;
+    }>(list).items.find((person) => person.id === adminWithDepartment.id)!;
+    const created = await as(superAdmin, "post", "/api/v1/tasks").send({
+      title: "Quarterly coordination plan",
+      departmentId: target.departmentId,
+      assigneeId: target.id,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(
+      body<{ assignees: Array<{ id: string }> }>(created).assignees.map(
+        (person) => person.id,
+      ),
+    ).toEqual([adminWithDepartment.id]);
+
+    // The same assignment is refused for an Admin and for a Manager.
+    for (const actor of [adminNoDepartment, productionManager]) {
+      const refused = await as(actor, "post", "/api/v1/tasks").send({
+        title: "Not allowed",
+        departmentId: target.departmentId,
+        assigneeId: target.id,
+      });
+      expect([400, 403]).toContain(refused.status);
+    }
   });
 
   it("lets a Department Manager comment on a task in their department, and no one outside it", async () => {

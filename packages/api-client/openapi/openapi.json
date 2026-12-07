@@ -11925,7 +11925,7 @@
             "type": "string"
           },
           "role": {
-            "enum": ["DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"],
+            "enum": ["ADMIN", "DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"],
             "type": "string"
           }
         },
