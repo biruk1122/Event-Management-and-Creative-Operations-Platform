@@ -185,6 +185,7 @@ describe("SharedRecordsService", () => {
   describe("source letter privacy", () => {
     const fromLetter = () =>
       makeDocument({
+        documentType: "LETTER",
         sourceLetterId: "letter-1",
         sourceLetterReferenceNumber: "LCM-OTH-2026-001",
       });
@@ -198,6 +199,8 @@ describe("SharedRecordsService", () => {
       const result = await service.getDocument(ACTOR, "document-1");
       expect(result.sourceLetterId).toBeNull();
       expect(result.sourceLetterReferenceNumber).toBeNull();
+      // The "Letter" type would also reveal the origin, so it reads as Other.
+      expect(result.documentType).toBe("OTHER");
       expect(JSON.stringify(result)).not.toContain("letter-1");
       expect(JSON.stringify(result)).not.toContain("LCM-OTH-2026-001");
     });
@@ -209,6 +212,16 @@ describe("SharedRecordsService", () => {
       const result = await service.getDocument(ACTOR, "document-1");
       expect(result.sourceLetterId).toBe("letter-1");
       expect(result.sourceLetterReferenceNumber).toBe("LCM-OTH-2026-001");
+      expect(result.documentType).toBe("LETTER");
+    });
+
+    it("leaves a document an employee typed as Letter themselves unchanged", async () => {
+      sharing.findActiveForDocumentAndUser.mockResolvedValue({ scope: "VIEW" });
+      documents.findById.mockResolvedValue(
+        makeDocument({ documentType: "LETTER", sourceLetterId: null }),
+      );
+      const result = await service.getDocument(ACTOR, "document-1");
+      expect(result.documentType).toBe("LETTER");
     });
 
     it("redacts the link in the shared list too, keeping letters the recipient can see", async () => {
@@ -237,6 +250,7 @@ describe("SharedRecordsService", () => {
       expect(result.items[0]).toMatchObject({
         sourceLetterId: null,
         sourceLetterReferenceNumber: null,
+        documentType: "OTHER",
       });
       expect(result.items[1]).toMatchObject({ sourceLetterId: "letter-2" });
     });

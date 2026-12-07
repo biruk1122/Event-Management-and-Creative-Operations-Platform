@@ -329,6 +329,7 @@ describe("letter and document attachments, sharing and privacy", () => {
     expect(seen.body).toMatchObject({
       sourceLetterId: null,
       sourceLetterReferenceNumber: null,
+      documentType: "OTHER",
     });
     const raw = JSON.stringify(seen.body);
     expect(raw).not.toContain(letter.id);
