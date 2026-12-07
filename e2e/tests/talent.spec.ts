@@ -233,8 +233,8 @@ test.describe("Talent management — end to end", () => {
         name: "New schedule entry",
       });
       await scheduleForm.getByLabel("Title").fill("Sound check");
-      await scheduleForm.getByLabel("Starts (UTC)").fill("2027-06-01T10:00");
-      await scheduleForm.getByLabel("Ends (UTC)").fill("2027-06-01T11:00");
+      await scheduleForm.getByLabel("Starts (EAT)").fill("2027-06-01T10:00");
+      await scheduleForm.getByLabel("Ends (EAT)").fill("2027-06-01T11:00");
       await scheduleForm.getByRole("button", { name: "Add entry" }).click();
       await expect(
         detail.getByText("Sound check", { exact: true }),

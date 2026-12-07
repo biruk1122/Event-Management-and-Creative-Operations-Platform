@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { utcToZonedLocal } from "@/lib/app-timezone";
 
 import type {
   AddSchedule,
@@ -30,9 +31,9 @@ function actionError(key: string): string {
   return ACTION_ERRORS[key] ?? ACTION_ERRORS.unexpected!;
 }
 
-/** An ISO instant as the value a `datetime-local` input expects (no seconds, no zone). */
+/** An ISO instant as the EAT wall-clock value a `datetime-local` input expects. */
 function toLocalInput(iso: string): string {
-  return iso.slice(0, 16);
+  return utcToZonedLocal(iso);
 }
 
 function valuesFrom(schedule: TalentSchedule): TalentScheduleValues {
@@ -371,7 +372,7 @@ function ScheduleForm({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
-          <Label htmlFor={ids.startAt}>Starts (UTC)</Label>
+          <Label htmlFor={ids.startAt}>Starts (EAT)</Label>
           <Input
             id={ids.startAt}
             type="datetime-local"
@@ -381,7 +382,7 @@ function ScheduleForm({
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor={ids.endAt}>Ends (UTC)</Label>
+          <Label htmlFor={ids.endAt}>Ends (EAT)</Label>
           <Input
             id={ids.endAt}
             type="datetime-local"

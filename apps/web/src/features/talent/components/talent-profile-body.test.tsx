@@ -264,14 +264,45 @@ describe("TalentProfileBody", () => {
       );
       await user.type(screen.getByLabelText("Title"), "Sound check");
       await user.type(
-        screen.getByLabelText("Starts (UTC)"),
+        screen.getByLabelText("Starts (EAT)"),
         "2026-06-01T10:00",
       );
-      await user.type(screen.getByLabelText("Ends (UTC)"), "2026-06-01T11:00");
+      await user.type(screen.getByLabelText("Ends (EAT)"), "2026-06-01T11:00");
       await user.click(screen.getByRole("button", { name: "Add entry" }));
 
       await waitFor(() => expect(onAddSchedule).toHaveBeenCalled());
       expect(await screen.findByText("Sound check")).toBeVisible();
+    });
+
+    it("shows a stored schedule time in Ethiopian time when editing it", async () => {
+      const user = userEvent.setup();
+      renderBody({
+        getTalent: vi.fn(() =>
+          Promise.resolve(
+            makeTalent({
+              schedules: [
+                {
+                  id: "sch1",
+                  title: "Sound check",
+                  startAt: "2026-06-01T10:00:00.000Z",
+                  endAt: "2026-06-01T11:00:00.000Z",
+                },
+              ],
+            }),
+          ),
+        ),
+      });
+      await waitForLoaded();
+      await user.click(
+        screen.getByRole("button", { name: "Edit Sound check" }),
+      );
+      // 10:00 UTC is 13:00 in Addis Ababa.
+      expect(screen.getByLabelText("Starts (EAT)")).toHaveValue(
+        "2026-06-01T13:00",
+      );
+      expect(screen.getByLabelText("Ends (EAT)")).toHaveValue(
+        "2026-06-01T14:00",
+      );
     });
 
     // DELETE .../schedules/:id returns no body, so the row must be dropped

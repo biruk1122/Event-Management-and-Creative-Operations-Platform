@@ -1,5 +1,6 @@
 import type { operations } from "@event-platform/api-client";
 
+import { zonedLocalToUtcIso } from "@/lib/app-timezone";
 import { browserApi } from "@/lib/api/browser";
 import { listAllUsers } from "@/lib/api/user-directory";
 import { readCsrfToken } from "@/lib/api/csrf";
@@ -59,9 +60,12 @@ function headers() {
   return token ? { "x-csrf-token": token } : {};
 }
 
-/** A `datetime-local` field value, read as a UTC instant. */
+/** A `datetime-local` field value, entered in the app's time zone (EAT), as
+ * the UTC instant the API stores. */
 function toIsoUtc(local: string): string {
-  return new Date(`${local.slice(0, 16)}:00.000Z`).toISOString();
+  const iso = zonedLocalToUtcIso(local);
+  if (!iso) throw new RangeError("Invalid date and time");
+  return iso;
 }
 
 /** The trimmed text, or `null` when it is blank. */
