@@ -614,39 +614,60 @@ describe("general project management API", () => {
       expect(body<ProblemBody>(ghost).code).toBe("PROJECT_NOT_FOUND");
     });
 
-    it("lets exactly one of two racing transitions win and never reopens a cancelled project", async () => {
+    // A planned project may become active, and an active project may be
+    // cancelled, so two requests that arrive together can both succeed when the
+    // activation lands first. What must never happen is a cancelled project
+    // being reopened, and a request that loses must say so with a stable code.
+    it("never reopens a cancelled project when a cancel and an activation race", async () => {
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const created = await createProject();
+        const path = `/api/v1/projects/${created.id}/transition`;
 
-        const responses = await Promise.all([
-          as(
-            superAdmin,
-            "post",
-            `/api/v1/projects/${created.id}/transition`,
-          ).send({ status: "CANCELLED" }),
-          as(
-            superAdmin,
-            "post",
-            `/api/v1/projects/${created.id}/transition`,
-          ).send({ status: "ACTIVE" }),
+        const [cancel, activate] = await Promise.all([
+          as(superAdmin, "post", path).send({ status: "CANCELLED" }),
+          as(superAdmin, "post", path).send({ status: "ACTIVE" }),
         ]);
 
-        const statuses = responses.map((response) => response.status).sort();
-        expect(statuses).toEqual([200, 409]);
-        const loser = responses.find((response) => response.status === 409);
-        expect(body<ProblemBody>(loser!).code).toBe(
-          "PROJECT_INVALID_TRANSITION",
-        );
-        const winner = responses.find((response) => response.status === 200);
-        const read = await as(
-          superAdmin,
-          "get",
-          `/api/v1/projects/${created.id}`,
-        );
-        expect(body<ProjectBody>(read).status).toBe(
-          body<ProjectBody>(winner!).status,
-        );
+        // Every request ends as a success or a clear invalid-transition refusal.
+        for (const response of [cancel, activate]) {
+          expect([200, 409]).toContain(response.status);
+          if (response.status === 409)
+            expect(body<ProblemBody>(response).code).toBe(
+              "PROJECT_INVALID_TRANSITION",
+            );
+        }
+        // At least one wins; the project never ends up with neither applied.
+        expect([cancel.status, activate.status]).toContain(200);
+
+        const final = body<ProjectBody>(
+          await as(superAdmin, "get", `/api/v1/projects/${created.id}`),
+        ).status;
+        if (cancel.status === 200) {
+          // Cancelled is final: an activation that came after it was refused,
+          // and one that came first was followed by the cancellation.
+          expect(final).toBe("CANCELLED");
+        } else {
+          expect(activate.status).toBe(200);
+          expect(final).toBe("ACTIVE");
+        }
       }
+    });
+
+    it("applies an activation and then a cancellation in order, and refuses reopening", async () => {
+      const created = await createProject();
+      const path = `/api/v1/projects/${created.id}/transition`;
+      expect(
+        (await as(superAdmin, "post", path).send({ status: "ACTIVE" })).status,
+      ).toBe(200);
+      expect(
+        (await as(superAdmin, "post", path).send({ status: "CANCELLED" }))
+          .status,
+      ).toBe(200);
+      const reopen = await as(superAdmin, "post", path).send({
+        status: "ACTIVE",
+      });
+      expect(reopen.status).toBe(409);
+      expect(body<ProblemBody>(reopen).code).toBe("PROJECT_INVALID_TRANSITION");
     });
   });
 
