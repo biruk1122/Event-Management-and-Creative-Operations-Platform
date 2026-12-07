@@ -196,6 +196,17 @@ export function notificationAppearance(type: NotificationType) {
         action: "View talent",
         description: "When an assignment for a talent you manage is cancelled",
       };
+    case "TASK_ACCEPTED":
+    case "TASK_STARTED":
+    case "TASK_COMMENTED":
+    case "TASK_PROGRESS_UPDATED":
+      return {
+        icon: ClipboardCheck,
+        tone: "teal",
+        action: "View task",
+        description:
+          "When someone accepts, starts, comments on or makes progress on a task you assigned",
+      };
     case "TASK_BLOCKED":
       return {
         icon: TriangleAlert,

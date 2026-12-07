@@ -674,11 +674,19 @@ describe("Admin coordination, per-task reporting recipients and role guards", ()
 
     it("sends a member's report to their department manager, who alone (or Super Admin) reviews it", async () => {
       const report = await createReport(productionMember, "2026-10-01");
-      const submitted = await as(
+      // Nothing is chosen for the author: a recipient is always required.
+      const unchosen = await as(
         productionMember,
         "post",
         `/api/v1/reports/${report.id}/submit`,
       ).send({});
+      expect(unchosen.status).toBe(400);
+      expect(code(unchosen)).toBe("REPORT_RECIPIENT_REQUIRED");
+      const submitted = await as(
+        productionMember,
+        "post",
+        `/api/v1/reports/${report.id}/submit`,
+      ).send({ reportToId: productionManager.id });
       expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
       expect(body<ReportBody>(submitted).reportToId).toBe(productionManager.id);
 
@@ -703,14 +711,24 @@ describe("Admin coordination, per-task reporting recipients and role guards", ()
       ).toBe(200);
     });
 
-    it("refuses a manager's department report until Super Admin designates the reporting Admin", async () => {
+    it("lets a manager choose any active Admin, whatever department either belongs to, and only that Admin reviews it", async () => {
       const report = await createReport(productionManager, "2026-10-02");
       const path = `/api/v1/reports/${report.id}/submit`;
-      const refused = await as(productionManager, "post", path).send({});
-      expect(refused.status).toBe(409);
-      expect(code(refused)).toBe("REPORT_RECIPIENT_NOT_DESIGNATED");
+      const unchosen = await as(productionManager, "post", path).send({});
+      expect(unchosen.status).toBe(400);
+      expect(code(unchosen)).toBe("REPORT_RECIPIENT_REQUIRED");
 
-      // Only Super Admin designates, and only an active Admin qualifies.
+      // Someone who is not an active Admin (or overseeing manager) is refused.
+      for (const target of [productionMember.id, marketingManager.id]) {
+        const refused = await as(productionManager, "post", path).send({
+          reportToId: target,
+        });
+        expect(refused.status).toBe(400);
+        expect(code(refused)).toBe("REPORT_RECIPIENT_INVALID");
+      }
+
+      // The Super Admin designation of a reporting Admin still has its own
+      // permission rules, and does not narrow who a manager may choose.
       const designate = (actor: Principal, userId: string | null) =>
         as(
           actor,
@@ -719,24 +737,28 @@ describe("Admin coordination, per-task reporting recipients and role guards", ()
         ).send({ userId });
       expect((await designate(admin, admin.id)).status).toBe(403);
       expect((await designate(productionManager, admin.id)).status).toBe(403);
-      const notAdmin = await designate(superAdmin, productionMember.id);
-      expect(notAdmin.status).toBe(400);
-      const ok = await designate(superAdmin, admin.id);
-      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect((await designate(superAdmin, productionMember.id)).status).toBe(
+        400,
+      );
+      const designated = await designate(superAdmin, admin2.id);
+      expect(designated.status, JSON.stringify(designated.body)).toBe(200);
 
-      // Never an arbitrary Admin: naming a different one is refused.
-      const wrongAdmin = await as(productionManager, "post", path).send({
-        reportToId: admin2.id,
+      // The manager picks `admin` (event-office department), not the designated one.
+      const submitted = await as(productionManager, "post", path).send({
+        reportToId: admin.id,
       });
-      expect(wrongAdmin.status).toBe(400);
-      expect(code(wrongAdmin)).toBe("REPORT_RECIPIENT_INVALID");
-
-      const submitted = await as(productionManager, "post", path).send({});
       expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
       expect(body<ReportBody>(submitted).reportToId).toBe(admin.id);
 
+      // Other Admins cannot read, and nobody but the recipient and Super Admin
+      // reviews it.
+      expect(
+        (await as(admin2, "get", `/api/v1/reports/${report.id}`)).status,
+      ).toBe(403);
+      expect(
+        (await as(admin, "get", `/api/v1/reports/${report.id}`)).status,
+      ).toBe(200);
       const reviewPath = `/api/v1/reports/${report.id}/reviews`;
-      // The author, another Admin and another manager cannot review it.
       for (const actor of [productionManager, admin2, marketingManager]) {
         expect(
           (await as(actor, "post", reviewPath).send({ outcome: "REVIEWED" }))
@@ -747,6 +769,21 @@ describe("Admin coordination, per-task reporting recipients and role guards", ()
         (await as(admin, "post", reviewPath).send({ outcome: "REVIEWED" }))
           .status,
       ).toBe(200);
+
+      // The inbox lists only reports addressed to the caller.
+      const inbox = await as(
+        admin,
+        "get",
+        "/api/v1/reports?toMe=true&status=REVIEWED",
+      );
+      expect(inbox.status).toBe(200);
+      expect(
+        body<{ items: Array<{ id: string }> }>(inbox).items.map((r) => r.id),
+      ).toContain(report.id);
+      const other = await as(admin2, "get", "/api/v1/reports?toMe=true");
+      expect(
+        body<{ items: Array<{ id: string }> }>(other).items.map((r) => r.id),
+      ).not.toContain(report.id);
     });
 
     it("lets Admin consolidate reviewed manager reports and submit to a chosen Super Admin", async () => {
@@ -812,7 +849,7 @@ describe("Admin coordination, per-task reporting recipients and role guards", ()
         secondProductionMember,
         "post",
         `/api/v1/reports/${report.id}/submit`,
-      ).send({});
+      ).send({ reportToId: productionManager.id });
       const path = `/api/v1/reports/${report.id}/recipient`;
       expect(
         (await as(admin, "put", path).send({ reportToId: admin.id })).status,

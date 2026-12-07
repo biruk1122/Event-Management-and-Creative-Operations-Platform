@@ -464,7 +464,7 @@ describe("promotion workspace summaries and completion reports (EVE-234)", () =>
         promotionManager,
         "post",
         `/api/v1/reports/${created.id}/submit`,
-      ).send({});
+      ).send({ reportToId: marketingManager.id });
       expect(submitted.status).toBe(200);
       expect(body<Report>(submitted)).toMatchObject({
         status: "SUBMITTED",
@@ -488,7 +488,7 @@ describe("promotion workspace summaries and completion reports (EVE-234)", () =>
         promotionManager,
         "post",
         `/api/v1/reports/${created.id}/submit`,
-      ).send({});
+      ).send({ reportToId: marketingManager.id });
       expect(resubmitted.status).toBe(200);
       const reviewed = await as(
         marketingManager,
@@ -520,7 +520,7 @@ describe("promotion workspace summaries and completion reports (EVE-234)", () =>
             promotionManager,
             "post",
             `/api/v1/reports/${id}/submit`,
-          ).send({})
+          ).send({ reportToId: marketingManager.id })
         ).status,
       ).toBe(200);
       const self = await as(

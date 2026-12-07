@@ -31,6 +31,7 @@ import {
   getLetterOptions,
   LettersRequestError,
   listLetterFiles,
+  uploadLetterFile,
   listRemarks,
 } from "../api/letters-gateway";
 import { letterKeys, useLettersMutations } from "../api/letters-queries";
@@ -39,6 +40,7 @@ import {
   letterParty,
   letterPartyLabel,
 } from "../lib/letters-types";
+import { AttachmentUploader } from "@/features/files/components/attachment-uploader";
 import { LetterAttachmentList } from "./letter-attachment-list";
 import { LetterEditView } from "./letter-edit-view";
 import { LetterRemarksSheet } from "./letter-remarks-sheet";
@@ -94,6 +96,12 @@ export function LetterDetailsView({
     enabled: editing,
   });
   const letter = detail.data;
+  // Only people who may update letters see an upload control.
+  const canAttach = access.grants.some(
+    (grant) =>
+      grant.permissionKey === "letter.update" &&
+      (grant.scope === "ORGANIZATION" || grant.scope === "DEPARTMENT"),
+  );
 
   if (editing) {
     // The details URL without the edit marker: Cancel and a saved edit return here.
@@ -314,6 +322,20 @@ export function LetterDetailsView({
             ) : (
               <p className="text-primary/70 text-sm">No attachments yet.</p>
             )}
+            {canAttach ? (
+              <div className="mt-4">
+                <AttachmentUploader
+                  inputLabel="Choose letter attachments"
+                  upload={(file) => uploadLetterFile(letterId, file)}
+                  onUploaded={() => {
+                    void client.invalidateQueries({
+                      queryKey: keys.detail(letterId),
+                    });
+                    void client.invalidateQueries({ queryKey: ["letters"] });
+                  }}
+                />
+              </div>
+            ) : null}
           </section>
 
           <LetterRemarksSheet

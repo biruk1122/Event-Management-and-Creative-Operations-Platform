@@ -35,6 +35,7 @@ vi.mock("../api/tasks-gateway", () => ({
   reviewTask: vi.fn(),
   transitionTask: vi.fn(),
   submitTask: vi.fn(),
+  acceptTask: vi.fn(),
   createTaskComment: vi.fn(),
   updateTask: vi.fn(),
   setTaskReportTo: vi.fn(),
@@ -64,6 +65,7 @@ const CREATOR = person("creator-1", "Alex", "Coordinator");
 const ASSIGNEE = {
   ...person("member-1", "Robin", "Doer"),
   assignedAt: "2026-09-12T09:00:00.000Z",
+  acceptedAt: null,
 };
 
 function taskWith(overrides: Partial<Task> = {}): Task {
@@ -362,6 +364,77 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     expect(
       screen.queryByRole("button", { name: "Move to Completed" }),
     ).not.toBeInTheDocument();
+  });
+
+  const MEMBER_ACCESS: [string, Array<[string, string]>, string] = [
+    "DEPARTMENT_MEMBER",
+    [
+      ["task.read", "SELF"],
+      ["task.update_status", "SELF"],
+      ["task.submit", "SELF"],
+    ],
+    "member-1",
+  ];
+
+  it("lets an assignee accept a task that has not started, once", async () => {
+    vi.mocked(gateway.acceptTask).mockResolvedValue(taskWith());
+    givenAccess(...MEMBER_ACCESS);
+    renderDetails(taskWith({ status: "TODO" }));
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Accept task" }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(gateway.acceptTask).mock.calls[0]?.[0]).toBe(
+        taskWith().id,
+      ),
+    );
+  });
+
+  it("hides Accept once accepted, after work starts, and from anyone not assigned", async () => {
+    givenAccess(...MEMBER_ACCESS);
+    renderDetails(
+      taskWith({
+        status: "TODO",
+        assignees: [{ ...ASSIGNEE, acceptedAt: "2026-09-13T09:00:00.000Z" }],
+      }),
+    );
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Accept task" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sends the final note with the submission and shows the note and completion date", async () => {
+    vi.mocked(gateway.submitTask).mockResolvedValue(taskWith());
+    givenAccess(...MEMBER_ACCESS);
+    renderDetails(taskWith({ status: "IN_PROGRESS" }));
+    const user = userEvent.setup();
+    await user.type(
+      await screen.findByLabelText("Final note for the reviewer (optional)"),
+      "Poster delivered.",
+    );
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    await waitFor(() =>
+      expect(vi.mocked(gateway.submitTask).mock.calls[0]?.[0]).toEqual({
+        id: taskWith().id,
+        completionNote: "Poster delivered.",
+      }),
+    );
+  });
+
+  it("shows the completion date and the assignee's final note on a finished task", async () => {
+    givenAccess(...SA);
+    renderDetails(
+      taskWith({
+        status: "COMPLETED",
+        completedAt: "2026-10-01T09:30:00.000Z",
+        completionNote: "All files uploaded.",
+      }),
+    );
+    const section = await screen.findByRole("region", { name: "Completion" });
+    expect(section).toHaveTextContent("Completed");
+    expect(section).toHaveTextContent("Final note: All files uploaded.");
   });
 
   it("offers no status moves once a task is under review", async () => {

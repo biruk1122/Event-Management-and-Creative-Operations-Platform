@@ -131,6 +131,7 @@ function LoadedTaskDetails({
   const mutations = useTaskMutations(access);
   const [editing, setEditing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [completionNote, setCompletionNote] = useState("");
 
   if (details.isPending) {
     return (
@@ -163,6 +164,14 @@ function LoadedTaskDetails({
   const canSubmit =
     task.status === "IN_PROGRESS" &&
     canActOnAssignedTask(access, "task.submit")(task);
+  const myAssignment = task.assignees.find((a) => a.id === viewerId);
+  // Starting work also counts as accepting, so only a not-yet-started task
+  // still offers the button.
+  const canAccept =
+    !!myAssignment &&
+    !myAssignment.acceptedAt &&
+    task.status === "TODO" &&
+    canActOnAssignedTask(access, "task.update_status")(task);
   const designatedReviewer = task.reportTo?.id ?? task.createdBy?.id ?? null;
   const canReview =
     task.status === "UNDER_REVIEW" &&
@@ -219,10 +228,25 @@ function LoadedTaskDetails({
                 Move to {TASK_STATUS_LABELS[status]}
               </Button>
             ))}
+            {canAccept ? (
+              <Button
+                onClick={() =>
+                  void run(() => mutations.accept.mutateAsync(task.id))
+                }
+              >
+                Accept task
+              </Button>
+            ) : null}
             {canSubmit ? (
               <Button
                 onClick={() =>
-                  void run(() => mutations.submit.mutateAsync(task.id))
+                  void run(async () => {
+                    await mutations.submit.mutateAsync({
+                      id: task.id,
+                      completionNote,
+                    });
+                    setCompletionNote("");
+                  })
                 }
               >
                 Submit for review
@@ -235,6 +259,37 @@ function LoadedTaskDetails({
             ) : null}
           </div>
         </div>
+        {canSubmit ? (
+          <div className="max-w-xl space-y-1">
+            <Label htmlFor="task-completion-note">
+              Final note for the reviewer (optional)
+            </Label>
+            <Textarea
+              id="task-completion-note"
+              value={completionNote}
+              maxLength={5000}
+              onChange={(event) => setCompletionNote(event.target.value)}
+              placeholder="What was delivered, and anything the reviewer should know."
+            />
+          </div>
+        ) : null}
+        {task.completionNote || task.completedAt ? (
+          <section
+            aria-label="Completion"
+            className="bg-card max-w-xl space-y-1 rounded-xl border p-4 text-sm"
+          >
+            {task.completedAt ? (
+              <p className="font-medium">
+                Completed {activityTime(task.completedAt)}
+              </p>
+            ) : null}
+            {task.completionNote ? (
+              <p className="text-muted-foreground wrap-anywhere whitespace-pre-wrap">
+                Final note: {task.completionNote}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
           <span>
             Assigned to{" "}

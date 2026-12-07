@@ -68,6 +68,12 @@ export interface ReportVisibility {
   /** Departments the caller oversees read-only (EVE-229). */
   overseenDepartmentIds?: string[];
   selfUserId?: string;
+  /**
+   * Set for an Admin reading at organization scope. An Admin reads every
+   * report except one authored by, or addressed to, another Admin or a Super
+   * Admin, so a report routed to one Admin is not exposed to the others.
+   */
+  adminUserId?: string;
 }
 
 export interface ListReportsInput {
@@ -77,6 +83,8 @@ export interface ListReportsInput {
   authorId?: string;
   departmentId?: string;
   workspaceId?: string;
+  /** Only reports addressed to this person (the review inbox). */
+  reportToId?: string;
   periodFrom?: Date;
   periodTo?: Date;
   page: number;
@@ -96,10 +104,44 @@ export interface ReportWrite {
   sourceReportIds?: string[];
 }
 
+/** Reports an Admin may not read: another reviewer's reporting line. */
+function hiddenFromAdminWhere(adminId: string): Prisma.ReportWhereInput {
+  return {
+    NOT: {
+      AND: [
+        { authorId: { not: adminId } },
+        { OR: [{ reportToId: null }, { reportToId: { not: adminId } }] },
+        {
+          OR: [
+            {
+              reportTo: {
+                roleAssignment: {
+                  role: {
+                    isSystem: true,
+                    name: { in: ["Admin", "Super Admin"] },
+                  },
+                },
+              },
+            },
+            {
+              author: {
+                roleAssignment: { role: { isSystem: true, name: "Admin" } },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
 function visibilityWhere(
   visibility: ReportVisibility,
 ): Prisma.ReportWhereInput {
-  if (visibility.organization) return {};
+  if (visibility.organization)
+    return visibility.adminUserId
+      ? hiddenFromAdminWhere(visibility.adminUserId)
+      : {};
   const or: Prisma.ReportWhereInput[] = [];
   if (visibility.departmentId)
     or.push({ departmentId: visibility.departmentId });
@@ -227,6 +269,7 @@ export class ReportsRepository {
       ...(input.workspaceId
         ? { workspaces: { some: { workspaceId: input.workspaceId } } }
         : {}),
+      ...(input.reportToId ? { reportToId: input.reportToId } : {}),
       ...(input.periodFrom || input.periodTo
         ? {
             periodStart: {
@@ -378,6 +421,7 @@ export class ReportsRepository {
         requestId,
         resourceType: "report",
         resourceId: id,
+        metadata: { reportToId },
         outcome: AuditOutcome.SUCCEEDED,
       });
       await this.outbox.append(tx, {
@@ -530,6 +574,28 @@ export class ReportsRepository {
     return rows.map((row) => row.id);
   }
 
+  async listActiveAdminIds(): Promise<string[]> {
+    const rows = await this.db.user.findMany({
+      where: {
+        status: "ACTIVE",
+        roleAssignment: { role: { name: "Admin", isSystem: true } },
+      },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Whether the caller's visibility rule lets them read this report. */
+  async isVisible(id: string, visibility: ReportVisibility): Promise<boolean> {
+    if (!UUID.test(id)) return false;
+    return (
+      (await this.db.report.count({
+        where: { AND: [{ id }, visibilityWhere(visibility)] },
+      })) > 0
+    );
+  }
+
   async findRecipientUser(userId: string): Promise<{
     id: string;
     active: boolean;
@@ -557,6 +623,35 @@ export class ReportsRepository {
       roleName: user.roleAssignment?.role.name ?? null,
       roleIsSystem: user.roleAssignment?.role.isSystem ?? false,
     };
+  }
+
+  /** Eligible recipients with their system role, for the "Submit to" picker. */
+  async listRecipients(ids: string[]): Promise<
+    {
+      id: string;
+      email: string;
+      firstName: string | null;
+      lastName: string | null;
+      roleName: string | null;
+      roleIsSystem: boolean;
+    }[]
+  > {
+    if (!ids.length) return [];
+    const rows = await this.db.user.findMany({
+      where: { id: { in: ids.filter((id) => UUID.test(id)) } },
+      select: {
+        ...PERSON,
+        roleAssignment: {
+          select: { role: { select: { name: true, isSystem: true } } },
+        },
+      },
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    });
+    return rows.map(({ roleAssignment, ...person }) => ({
+      ...person,
+      roleName: roleAssignment?.role.name ?? null,
+      roleIsSystem: roleAssignment?.role.isSystem ?? false,
+    }));
   }
 
   async listPeople(ids: string[]): Promise<

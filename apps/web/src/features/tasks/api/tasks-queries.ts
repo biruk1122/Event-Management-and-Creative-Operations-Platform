@@ -113,6 +113,10 @@ export function useTaskMutations(access: CurrentAccess) {
       mutationFn: gateway.submitTask,
       onSettled: reconcile,
     }),
+    accept: useMutation({
+      mutationFn: gateway.acceptTask,
+      onSettled: reconcile,
+    }),
     review: useMutation({
       mutationFn: ({
         id,

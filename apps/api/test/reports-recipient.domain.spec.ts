@@ -12,74 +12,142 @@ const context = (
 ): ReportRecipientContext => ({
   authorRole: "DEPARTMENT_MEMBER",
   departmentManagerId: "dm-1",
-  reportingAdminId: "admin-1",
   overseeingManagerId: null,
+  activeAdminIds: ["admin-1", "admin-2"],
   activeSuperAdminIds: ["sa-1"],
   ...overrides,
 });
 
+describe("eligibleReportRecipients", () => {
+  it("offers a member their department manager and every active Admin", () => {
+    expect(eligibleReportRecipients(context({}))).toEqual([
+      "dm-1",
+      "admin-1",
+      "admin-2",
+    ]);
+  });
+
+  it("offers a member every Admin when the department has no manager", () => {
+    expect(
+      eligibleReportRecipients(context({ departmentManagerId: null })),
+    ).toEqual(["admin-1", "admin-2"]);
+  });
+
+  it("offers a manager every active Admin, whatever department the Admin belongs to", () => {
+    expect(
+      eligibleReportRecipients(context({ authorRole: "DEPARTMENT_MANAGER" })),
+    ).toEqual(["admin-1", "admin-2"]);
+  });
+
+  it("keeps the overseeing manager (EVE-229) as an extra choice for a manager", () => {
+    expect(
+      eligibleReportRecipients(
+        context({
+          authorRole: "DEPARTMENT_MANAGER",
+          overseeingManagerId: "marketing-manager",
+        }),
+      ),
+    ).toEqual(["marketing-manager", "admin-1", "admin-2"]);
+  });
+
+  it("does not offer a member the overseeing manager", () => {
+    expect(
+      eligibleReportRecipients(
+        context({ overseeingManagerId: "marketing-manager" }),
+      ),
+    ).not.toContain("marketing-manager");
+  });
+
+  it("offers an Admin only the active Super Admins, never another Admin", () => {
+    expect(eligibleReportRecipients(context({ authorRole: "ADMIN" }))).toEqual([
+      "sa-1",
+    ]);
+  });
+});
+
 describe("resolveReportRecipient", () => {
-  it("sends a member's report to their department manager", () => {
-    expect(resolveReportRecipient(context({}))).toEqual({
-      ok: true,
-      reportToId: "dm-1",
+  it("never selects a recipient for a member, even when only a manager is eligible", () => {
+    expect(resolveReportRecipient(context({ activeAdminIds: [] }))).toEqual({
+      ok: false,
+      reason: "selection_required",
     });
   });
 
-  it("sends a manager's departmental report to the designated reporting Admin", () => {
-    expect(
-      resolveReportRecipient(context({ authorRole: "DEPARTMENT_MANAGER" })),
-    ).toEqual({ ok: true, reportToId: "admin-1" });
-  });
-
-  it("sends an overseen department manager's report to the overseeing manager (EVE-229)", () => {
+  it("never selects an Admin for a manager, even when only one Admin exists", () => {
     expect(
       resolveReportRecipient(
         context({
           authorRole: "DEPARTMENT_MANAGER",
-          overseeingManagerId: "marketing-manager",
+          activeAdminIds: ["admin-1"],
         }),
       ),
-    ).toEqual({ ok: true, reportToId: "marketing-manager" });
+    ).toEqual({ ok: false, reason: "selection_required" });
   });
 
-  it("falls back to the reporting Admin when the overseeing department has no active manager", () => {
+  it("accepts a member's explicit choice of their own manager or any active Admin", () => {
+    expect(resolveReportRecipient(context({}), "dm-1")).toEqual({
+      ok: true,
+      reportToId: "dm-1",
+    });
+    expect(resolveReportRecipient(context({}), "admin-2")).toEqual({
+      ok: true,
+      reportToId: "admin-2",
+    });
+  });
+
+  it("accepts a manager's explicit choice of any active Admin and of the overseeing manager", () => {
+    const manager = context({
+      authorRole: "DEPARTMENT_MANAGER",
+      overseeingManagerId: "marketing-manager",
+    });
+    expect(resolveReportRecipient(manager, "admin-2")).toEqual({
+      ok: true,
+      reportToId: "admin-2",
+    });
+    expect(resolveReportRecipient(manager, "marketing-manager")).toEqual({
+      ok: true,
+      reportToId: "marketing-manager",
+    });
+  });
+
+  it("refuses to guess when nobody is eligible", () => {
     expect(
       resolveReportRecipient(
         context({
           authorRole: "DEPARTMENT_MANAGER",
+          activeAdminIds: [],
           overseeingManagerId: null,
         }),
       ),
-    ).toEqual({ ok: true, reportToId: "admin-1" });
-  });
-
-  it("keeps a member's report with their own department manager under oversight", () => {
+    ).toEqual({ ok: false, reason: "not_designated" });
     expect(
       resolveReportRecipient(
-        context({
-          authorRole: "DEPARTMENT_MEMBER",
-          overseeingManagerId: "marketing-manager",
-        }),
-      ),
-    ).toEqual({ ok: true, reportToId: "dm-1" });
-  });
-
-  it("refuses to guess when no reporting Admin is designated", () => {
-    expect(
-      resolveReportRecipient(
-        context({ authorRole: "DEPARTMENT_MANAGER", reportingAdminId: null }),
+        context({ departmentManagerId: null, activeAdminIds: [] }),
       ),
     ).toEqual({ ok: false, reason: "not_designated" });
   });
 
-  it("refuses a member's report when the department has no manager", () => {
+  it("refuses a recipient who is not eligible for the author", () => {
+    // Another department's manager, a deactivated Admin, a Super Admin.
+    for (const target of ["other-dept-manager", "inactive-admin", "sa-1"]) {
+      expect(resolveReportRecipient(context({}), target)).toEqual({
+        ok: false,
+        reason: "ineligible",
+      });
+    }
     expect(
-      resolveReportRecipient(context({ departmentManagerId: null })),
-    ).toEqual({ ok: false, reason: "not_designated" });
+      resolveReportRecipient(
+        context({ authorRole: "DEPARTMENT_MANAGER" }),
+        "dm-1",
+      ),
+    ).toEqual({ ok: false, reason: "ineligible" });
+    // An Admin cannot send to another Admin.
+    expect(
+      resolveReportRecipient(context({ authorRole: "ADMIN" }), "admin-2"),
+    ).toEqual({ ok: false, reason: "ineligible" });
   });
 
-  it("sends an Admin's consolidated report to the only Super Admin", () => {
+  it("sends an Admin's report to the only Super Admin", () => {
     expect(resolveReportRecipient(context({ authorRole: "ADMIN" }))).toEqual({
       ok: true,
       reportToId: "sa-1",
@@ -101,18 +169,6 @@ describe("resolveReportRecipient", () => {
     });
   });
 
-  it("never lets a report go to an arbitrary Admin or user", () => {
-    expect(
-      resolveReportRecipient(
-        context({ authorRole: "DEPARTMENT_MANAGER" }),
-        "some-other-admin",
-      ),
-    ).toEqual({ ok: false, reason: "ineligible" });
-    expect(
-      resolveReportRecipient(context({ authorRole: "ADMIN" }), "admin-2"),
-    ).toEqual({ ok: false, reason: "ineligible" });
-  });
-
   it("gives Super Admin (and role-less accounts) no recipient", () => {
     expect(
       resolveReportRecipient(context({ authorRole: "SUPER_ADMIN" })),
@@ -121,12 +177,6 @@ describe("resolveReportRecipient", () => {
       ok: true,
       reportToId: null,
     });
-  });
-
-  it("exposes the eligible set for the picker", () => {
-    expect(eligibleReportRecipients(context({ authorRole: "ADMIN" }))).toEqual([
-      "sa-1",
-    ]);
   });
 });
 
@@ -143,7 +193,15 @@ describe("canReviewReport", () => {
       canReviewReport({
         actorId: "admin-1",
         actorRole: "ADMIN",
-        reportToId: "dm-1",
+        reportToId: "admin-1",
+      }),
+    ).toBe(true);
+    // Another Admin cannot review a report addressed to this Admin.
+    expect(
+      canReviewReport({
+        actorId: "admin-2",
+        actorRole: "ADMIN",
+        reportToId: "admin-1",
       }),
     ).toBe(false);
     expect(

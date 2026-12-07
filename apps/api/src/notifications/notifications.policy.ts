@@ -20,6 +20,11 @@ export const MUTABLE_NOTIFICATION_TYPES: readonly NotificationType[] = [
   NotificationType.PARTNER_FOLLOW_UP_DUE,
   NotificationType.LETTER_SHARED,
   NotificationType.DOCUMENT_SHARED,
+  // Informational task response signals to the assigner (muteable).
+  NotificationType.TASK_ACCEPTED,
+  NotificationType.TASK_STARTED,
+  NotificationType.TASK_COMMENTED,
+  NotificationType.TASK_PROGRESS_UPDATED,
 ];
 
 export function isMutableNotificationType(type: NotificationType): boolean {
@@ -62,6 +67,24 @@ export function taskBlockedContent(taskTitle: string): NotificationContent {
     title: "A task you receive reports for is blocked",
     body: taskTitle,
   };
+}
+
+export function taskAcceptedContent(taskTitle: string): NotificationContent {
+  return { title: "A task you assigned was accepted", body: taskTitle };
+}
+
+export function taskStartedContent(taskTitle: string): NotificationContent {
+  return { title: "Work started on a task you assigned", body: taskTitle };
+}
+
+export function taskCommentedContent(taskTitle: string): NotificationContent {
+  return { title: "New comment on a task", body: taskTitle };
+}
+
+export function taskProgressUpdatedContent(
+  taskTitle: string,
+): NotificationContent {
+  return { title: "Progress update on a task you assigned", body: taskTitle };
 }
 
 export function taskApprovedContent(taskTitle: string): NotificationContent {

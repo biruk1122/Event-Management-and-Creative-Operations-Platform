@@ -24,10 +24,10 @@ describe("notification destinations", () => {
   it.each([
     [{ messageId: "message-1" }, "/discuss/dm"],
     [{ meetingId: "meeting-1" }, "/meetings?meetingId=meeting-1"],
-    [{ taskId: "task-1" }, "/tasks"],
+    [{ taskId: "task-1" }, "/tasks/task-1"],
     [{ eventId: "event-1" }, "/events"],
     [{ expenseId: "expense-1" }, "/expenses"],
-    [{ reportId: "report-1" }, "/reports"],
+    [{ reportId: "report-1" }, "/reports?report=report-1"],
     [{ letterId: "letter-1" }, "/shared-with-me?tab=letters"],
     [{ documentId: "document-1" }, "/shared-with-me?tab=documents"],
     [

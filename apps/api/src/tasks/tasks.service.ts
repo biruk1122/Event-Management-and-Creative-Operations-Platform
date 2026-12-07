@@ -835,6 +835,44 @@ export class TasksService implements AuditWorkspaceContextResolver {
     });
   }
 
+  /**
+   * Every person the caller may assign a task to, across all departments,
+   * grouped client-side by department. Organization-scope callers only (Super
+   * Admin and Admin); a Department Manager keeps the per-department list.
+   * Super Admin is never assignable. Super Admin may assign to Admins; an
+   * Admin may assign only to Department Managers and Members (see
+   * `canAssignRole`).
+   */
+  async listAssignablePeople(actingUserId: string): Promise<
+    Array<
+      TaskPersonRecord & {
+        departmentId: string;
+        departmentName: string;
+        role: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+      }
+    >
+  > {
+    const visibility = await this.visibilityFor(actingUserId, "task.create");
+    if (!visibility.organization) throw permissionDenied();
+    const actorRole = await this.actorRole(actingUserId);
+    const candidates = await this.repository.listAssignableCandidates();
+    return candidates.flatMap(({ roleName, ...person }) => {
+      const role = platformRole(roleName);
+      // `canAssignRole` decides who each caller may assign to: Super Admin
+      // may assign to an Admin, an Admin only to Managers and Members, and
+      // nobody to a Super Admin.
+      if (
+        (role !== "ADMIN" &&
+          role !== "DEPARTMENT_MANAGER" &&
+          role !== "DEPARTMENT_MEMBER") ||
+        person.id === actingUserId ||
+        !canAssignRole(actorRole, role)
+      )
+        return [];
+      return [{ ...person, role }];
+    });
+  }
+
   /** Valid explicit recipients for a task in a department (Super Admin only). */
   async listEligibleRecipients(
     actingUserId: string,
@@ -902,10 +940,36 @@ export class TasksService implements AuditWorkspaceContextResolver {
     return this.persistStatus(task, target, actingUserId, visibility);
   }
 
+  /** The assignee accepts the task; recorded once and shown to the assigner. */
+  async accept(
+    actingUserId: string,
+    taskId: string,
+    requestId: string,
+  ): Promise<TaskResponse> {
+    const { task, visibility } = await this.mutationContext(
+      actingUserId,
+      taskId,
+      "task.update_status",
+      "assignee",
+    );
+    if (!task.assignees.some((assignee) => assignee.id === actingUserId))
+      throw permissionDenied();
+    const updated = await this.repository.acceptTask(
+      taskId,
+      actingUserId,
+      visibility,
+      requestId,
+    );
+    if (updated === "forbidden" || !updated)
+      this.mutationUnavailable(visibility, updated);
+    return toTaskResponse(updated);
+  }
+
   async submit(
     actingUserId: string,
     taskId: string,
     requestId: string,
+    completionNote?: string,
   ): Promise<TaskResponse> {
     const { task, visibility } = await this.mutationContext(
       actingUserId,
@@ -921,6 +985,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       actingUserId,
       visibility,
       { action: "task.submitted_for_review", requestId },
+      completionNote,
     );
   }
 
@@ -933,6 +998,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       action: "task.submitted_for_review";
       requestId: string;
     },
+    completionNote?: string,
   ): Promise<TaskResponse> {
     const updated = await this.repository.setStatus(
       task.id,
@@ -941,6 +1007,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       actorId,
       visibility,
       auditContext,
+      ...(completionNote === undefined ? [] : [{ completionNote }]),
     );
     if (updated === "concurrent") throw taskConcurrentChange();
     if (updated === "forbidden" || !updated)
@@ -1385,11 +1452,14 @@ function toTaskResponse(
       firstName: assignee.firstName,
       lastName: assignee.lastName,
       assignedAt: assignee.assignedAt.toISOString(),
+      acceptedAt: assignee.acceptedAt?.toISOString() ?? null,
     })),
     checklistItems: record.checklistItems.map(toChecklistItemResponse),
     createdBy: record.createdBy,
     reportTo: record.reportTo,
     reportToPinned: record.reportToPinned,
+    completedAt: record.completedAt?.toISOString() ?? null,
+    completionNote: record.completionNote,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
     subtaskSummary: subtaskSummary ?? null,

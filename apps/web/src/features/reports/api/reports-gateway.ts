@@ -91,6 +91,7 @@ export async function listReports(
   if (params.authorId) query.authorId = params.authorId;
   if (params.departmentId) query.departmentId = params.departmentId;
   if (params.workspaceId) query.workspaceId = params.workspaceId;
+  if (params.toMe) query.toMe = "true";
   if (params.periodFrom && params.periodTo) {
     query.periodFrom = params.periodFrom;
     query.periodTo = params.periodTo;

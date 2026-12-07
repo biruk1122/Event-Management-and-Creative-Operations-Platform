@@ -821,6 +821,8 @@ enum TaskReviewOutcome {
 /// append-only facts and their structured before/after details.
 enum TaskActivityType {
   CREATED
+  /// An assignee accepted the task.
+  ACCEPTED
   UPDATED
   ASSIGNEE_ADDED
   ASSIGNEE_REMOVED
@@ -890,6 +892,11 @@ model Task {
   /// True once Super Admin explicitly selected the recipient; later
   /// assignments by someone else then no longer replace it.
   reportToPinned    Boolean      @default(false) @map("report_to_pinned")
+  /// When the task was approved as complete; cleared if it is reopened. NULL
+  /// on rows from before this column (read the approving review instead).
+  completedAt       DateTime?    @map("completed_at") @db.Timestamptz(6)
+  /// The assignee final note submitted with the work (max 5000 characters).
+  completionNote    String?      @map("completion_note")
   /// Human-readable number behind the TSK-### identifier, drawn from the
   /// `task_number_counters` row by `next_task_number()` on every insert, so
   /// concurrent creates can never receive the same number.
@@ -946,6 +953,8 @@ model TaskAssignment {
   userId       String   @map("user_id") @db.Uuid
   assignedById String?  @map("assigned_by_id") @db.Uuid
   assignedAt   DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  /// When this assignee accepted the task; NULL until they do.
+  acceptedAt   DateTime? @map("accepted_at") @db.Timestamptz(6)
 
   task       Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
   user       User  @relation("TaskAssignee", fields: [userId], references: [id], onDelete: Cascade)
@@ -2354,6 +2363,12 @@ enum NotificationType {
   /// The designated reviewer of a task changed (Super Admin's explicit action).
   /// Sent to the new reviewer and to the task's other participants.
   TASK_REVIEWER_CHANGED
+  /// An assignee accepted, started, commented on, or made milestone progress
+  /// on a task; notifies the assigner and the reviewer. Muteable.
+  TASK_ACCEPTED
+  TASK_STARTED
+  TASK_COMMENTED
+  TASK_PROGRESS_UPDATED
   /// EVE-232: a creative request was sent; notifies the target department's
   /// responders.
   CREATIVE_REQUEST_SUBMITTED

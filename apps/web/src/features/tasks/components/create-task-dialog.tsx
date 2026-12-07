@@ -40,6 +40,31 @@ import {
   type TaskType,
 } from "../lib/tasks-types";
 
+const ASSIGNABLE_ROLE_LABELS: Record<AssignablePerson["role"], string> = {
+  ADMIN: "Admin",
+  DEPARTMENT_MANAGER: "Department Manager",
+  DEPARTMENT_MEMBER: "Department Member",
+};
+
+function groupByDepartment(people: readonly AssignablePerson[]) {
+  const groups = new Map<
+    string,
+    { departmentId: string; departmentName: string; people: AssignablePerson[] }
+  >();
+  for (const person of people) {
+    const group = groups.get(person.departmentId) ?? {
+      departmentId: person.departmentId,
+      departmentName: person.departmentName,
+      people: [],
+    };
+    group.people.push(person);
+    groups.set(person.departmentId, group);
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.departmentName.localeCompare(b.departmentName),
+  );
+}
+
 export interface AssignableDepartment {
   id: string;
   name: string;
@@ -49,6 +74,13 @@ export interface AssignableDepartment {
 export interface RelatedOption {
   id: string;
   name: string;
+}
+
+/** One person in the organization-wide picker, with their department. */
+export interface AssignablePerson extends TaskPerson {
+  departmentId: string;
+  departmentName: string;
+  role: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
 }
 
 export interface CreateTaskValues {
@@ -101,6 +133,10 @@ interface CreateTaskDialogProps {
     departmentId: string,
     signal?: AbortSignal,
   ) => Promise<TaskPerson[]>;
+  /** Provided to Super Admin and Admin: one organization-wide list of every
+   * person they may assign to, grouped by department. Choosing a person also
+   * sets the task's department, so no separate department step is needed. */
+  loadAssignablePeople?: (signal?: AbortSignal) => Promise<AssignablePerson[]>;
   /** Offered when provided; a failed load simply leaves the picker empty. */
   loadRelatedEvents?: (signal?: AbortSignal) => Promise<RelatedOption[]>;
   loadRelatedCampaigns?: (signal?: AbortSignal) => Promise<RelatedOption[]>;
@@ -141,6 +177,7 @@ export function CreateTaskDialog({
   workspaceId,
   parentTaskId,
   loadEligibleAssignees,
+  loadAssignablePeople,
   loadRelatedEvents,
   loadRelatedCampaigns,
   loadEligibleRecipients,
@@ -176,6 +213,14 @@ export function CreateTaskDialog({
     null,
   );
   const [submitting, setSubmitting] = useState(false);
+
+  const assignablePeople = useQuery({
+    queryKey: ["create-task-assignable-people"],
+    queryFn: ({ signal }) => loadAssignablePeople!(signal),
+    enabled: open && !!loadAssignablePeople,
+    retry: false,
+    staleTime: 30_000,
+  });
 
   const assignees = useQuery({
     queryKey: ["create-task-eligible-assignees", values.departmentId],
@@ -417,47 +462,25 @@ export function CreateTaskDialog({
             ) : null}
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor={departmentId}>
-                Department <span aria-hidden="true">*</span>
-              </Label>
-              <Select
-                value={values.departmentId}
-                disabled={submitting || departmentLocked}
-                onValueChange={changeDepartment}
-              >
-                <SelectTrigger
-                  id={departmentId}
-                  aria-invalid={fieldErrors.departmentId ? true : undefined}
-                >
-                  <SelectValue placeholder="Choose a department…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {departments.map((department) => (
-                    <SelectItem key={department.id} value={department.id}>
-                      {department.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {fieldErrors.departmentId ? (
-                <p className="text-destructive text-sm">
-                  {fieldErrors.departmentId}
-                </p>
-              ) : null}
-            </div>
-
+          {loadAssignablePeople ? (
             <div className="space-y-2">
               <Label htmlFor={assigneeId}>
-                Assigned person <span aria-hidden="true">*</span>
+                Assign to <span aria-hidden="true">*</span>
               </Label>
               <Select
                 value={values.assigneeId}
-                disabled={submitting || values.departmentId === ""}
-                onValueChange={(value) =>
-                  setValues((current) => ({ ...current, assigneeId: value }))
-                }
+                disabled={submitting}
+                onValueChange={(value) => {
+                  const person = (assignablePeople.data ?? []).find(
+                    (candidate) => candidate.id === value,
+                  );
+                  setValues((current) => ({
+                    ...current,
+                    assigneeId: value,
+                    departmentId: person?.departmentId ?? current.departmentId,
+                    reportToId: "",
+                  }));
+                }}
               >
                 <SelectTrigger
                   id={assigneeId}
@@ -465,33 +488,36 @@ export function CreateTaskDialog({
                 >
                   <SelectValue
                     placeholder={
-                      values.departmentId === ""
-                        ? "Choose a department first…"
-                        : assignees.isPending
-                          ? "Loading…"
-                          : "Choose a person…"
+                      assignablePeople.isPending
+                        ? "Loading…"
+                        : "Choose a person in any department…"
                     }
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {assigneeOptions.map((person) => (
-                    <SelectItem key={person.id} value={person.id}>
-                      {personName(person)}
-                    </SelectItem>
-                  ))}
+                  {groupByDepartment(assignablePeople.data ?? []).map(
+                    (group) => (
+                      <div key={group.departmentId} role="group">
+                        <div
+                          role="presentation"
+                          className="text-muted-foreground px-2 py-1.5 text-xs font-semibold"
+                        >
+                          {group.departmentName}
+                        </div>
+                        {group.people.map((person) => (
+                          <SelectItem key={person.id} value={person.id}>
+                            {personName(person)} (
+                            {ASSIGNABLE_ROLE_LABELS[person.role]})
+                          </SelectItem>
+                        ))}
+                      </div>
+                    ),
+                  )}
                 </SelectContent>
               </Select>
-              {values.departmentId !== "" &&
-              !assignees.isPending &&
-              !assignees.isError &&
-              assigneeOptions.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  No eligible people in this department yet.
-                </p>
-              ) : null}
-              {assignees.isError ? (
+              {assignablePeople.isError ? (
                 <p className="text-destructive text-sm">
-                  The department roster could not be loaded.
+                  The list of people could not be loaded.
                 </p>
               ) : null}
               {fieldErrors.assigneeId ? (
@@ -500,7 +526,92 @@ export function CreateTaskDialog({
                 </p>
               ) : null}
             </div>
-          </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor={departmentId}>
+                  Department <span aria-hidden="true">*</span>
+                </Label>
+                <Select
+                  value={values.departmentId}
+                  disabled={submitting || departmentLocked}
+                  onValueChange={changeDepartment}
+                >
+                  <SelectTrigger
+                    id={departmentId}
+                    aria-invalid={fieldErrors.departmentId ? true : undefined}
+                  >
+                    <SelectValue placeholder="Choose a department…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {departments.map((department) => (
+                      <SelectItem key={department.id} value={department.id}>
+                        {department.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {fieldErrors.departmentId ? (
+                  <p className="text-destructive text-sm">
+                    {fieldErrors.departmentId}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={assigneeId}>
+                  Assigned person <span aria-hidden="true">*</span>
+                </Label>
+                <Select
+                  value={values.assigneeId}
+                  disabled={submitting || values.departmentId === ""}
+                  onValueChange={(value) =>
+                    setValues((current) => ({ ...current, assigneeId: value }))
+                  }
+                >
+                  <SelectTrigger
+                    id={assigneeId}
+                    aria-invalid={fieldErrors.assigneeId ? true : undefined}
+                  >
+                    <SelectValue
+                      placeholder={
+                        values.departmentId === ""
+                          ? "Choose a department first…"
+                          : assignees.isPending
+                            ? "Loading…"
+                            : "Choose a person…"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {assigneeOptions.map((person) => (
+                      <SelectItem key={person.id} value={person.id}>
+                        {personName(person)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {values.departmentId !== "" &&
+                !assignees.isPending &&
+                !assignees.isError &&
+                assigneeOptions.length === 0 ? (
+                  <p className="text-muted-foreground text-sm">
+                    No eligible people in this department yet.
+                  </p>
+                ) : null}
+                {assignees.isError ? (
+                  <p className="text-destructive text-sm">
+                    The department roster could not be loaded.
+                  </p>
+                ) : null}
+                {fieldErrors.assigneeId ? (
+                  <p className="text-destructive text-sm">
+                    {fieldErrors.assigneeId}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
 
           {loadEligibleRecipients ? (
             <div className="space-y-2">

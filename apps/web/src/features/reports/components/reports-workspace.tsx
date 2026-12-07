@@ -35,6 +35,23 @@ import { ReportDraftForm, type WorkspaceChoice } from "./report-draft-form";
 import { ReportActionButton } from "./report-action-button";
 import styles from "./reports.module.css";
 
+export type ReportRecipientRole =
+  "DEPARTMENT_MANAGER" | "ADMIN" | "SUPER_ADMIN";
+
+const RECIPIENT_GROUPS: readonly {
+  role: ReportRecipientRole;
+  label: string;
+  single: string;
+}[] = [
+  {
+    role: "DEPARTMENT_MANAGER",
+    label: "Department Manager",
+    single: "Department Manager",
+  },
+  { role: "ADMIN", label: "Admin", single: "Admin" },
+  { role: "SUPER_ADMIN", label: "Super Admin", single: "Super Admin" },
+];
+
 export interface ReportsWorkspaceProps {
   state: "unavailable" | "loading" | "error" | "denied" | "ready";
   audience: "employee" | "management";
@@ -52,7 +69,11 @@ export interface ReportsWorkspaceProps {
   canReview?: boolean;
   isSuperAdmin?: boolean;
   /** People the author may submit to (server-computed eligible set). */
-  recipients?: readonly { id: string; name: string }[];
+  recipients?: readonly {
+    id: string;
+    name: string;
+    role?: ReportRecipientRole;
+  }[];
   recipientsLoading?: boolean;
   /** Admin only: fold reviewed manager reports into one report. */
   canConsolidate?: boolean;
@@ -127,7 +148,11 @@ function ReportDetailPanel({
   currentUserId: string;
   canReview: boolean;
   isSuperAdmin: boolean;
-  recipients: readonly { id: string; name: string }[];
+  recipients: readonly {
+    id: string;
+    name: string;
+    role?: ReportRecipientRole;
+  }[];
   recipientsLoading: boolean;
   busy: boolean;
   onEdit?: (() => void) | undefined;
@@ -153,7 +178,11 @@ function ReportDetailPanel({
       ? report.reportToId === currentUserId || isSuperAdmin
       : isSuperAdmin);
   const chosenRecipient =
-    recipients.length === 1 ? (recipients[0]?.id ?? "") : submitTo;
+    // Only a lone Super Admin (an Admin's only possible recipient) is chosen
+    // for the author; everyone else must pick explicitly.
+    recipients.length === 1 && recipients[0]?.role === "SUPER_ADMIN"
+      ? (recipients[0]?.id ?? "")
+      : submitTo;
   const needsRecipient = !isSuperAdmin;
   const recipientReady = !needsRecipient || chosenRecipient !== "";
   const editable =
@@ -265,10 +294,11 @@ function ReportDetailPanel({
             </p>
           ) : recipients.length === 0 ? (
             <p role="status" className="text-muted-foreground text-sm">
-              No one is designated to receive this report yet. Ask Super Admin
-              to designate your department&apos;s reporting Admin.
+              No one is available to receive this report yet. Ask Super Admin to
+              make sure an active Admin exists.
             </p>
-          ) : recipients.length === 1 ? (
+          ) : recipients.length === 1 &&
+            recipients[0]?.role === "SUPER_ADMIN" ? (
             <p className="text-muted-foreground text-sm">
               Will be submitted to {recipients[0]?.name}.
             </p>
@@ -283,11 +313,27 @@ function ReportDetailPanel({
                 className="border-input bg-background focus-visible:ring-ring h-9 w-full max-w-sm rounded-md border px-3 text-sm focus-visible:ring-2"
               >
                 <option value="">Choose a recipient…</option>
-                {recipients.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.name}
-                  </option>
-                ))}
+                {RECIPIENT_GROUPS.map((group) => {
+                  const people = recipients.filter(
+                    (person) => person.role === group.role,
+                  );
+                  return people.length === 0 ? null : (
+                    <optgroup key={group.role} label={group.label}>
+                      {people.map((person) => (
+                        <option key={person.id} value={person.id}>
+                          {person.name} ({group.single})
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+                {recipients
+                  .filter((person) => !person.role)
+                  .map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.name}
+                    </option>
+                  ))}
               </select>
             </>
           )}
@@ -914,6 +960,22 @@ export function ReportsWorkspace({
             onClick={() => onFiltersChange?.(draftFilters)}
           >
             Apply
+          </ReportActionButton>
+          <ReportActionButton
+            busy={busy}
+            variant="outline"
+            disabled={!onFiltersChange}
+            onClick={() => {
+              const inbox: ReportFilters = {
+                ...EMPTY_FILTERS,
+                status: "SUBMITTED",
+                toMe: true,
+              };
+              setDraftFilters(inbox);
+              onFiltersChange?.(inbox);
+            }}
+          >
+            Awaiting my review
           </ReportActionButton>
           <ReportActionButton
             busy={busy}

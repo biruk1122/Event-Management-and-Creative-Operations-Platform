@@ -251,19 +251,18 @@ describe("report SMS (Phase 4): submission notices", () => {
     });
   }
 
-  it("notifies both an active Super Admin and an active Admin", async () => {
+  it("texts only the chosen Admin, never every Admin or Super Admin", async () => {
     const author = await person("Hana");
     const superAdmin = await person("Yared", { role: "Super Admin" });
-    const admin = await person("Mekdes", { role: "Admin" });
-    const reportId = await submit(author.id, null);
+    const chosen = await person("Mekdes", { role: "Admin" });
+    const otherAdmin = await person("Lemma", { role: "Admin" });
+    const reportId = await submit(author.id, chosen.id);
     const rows = await submissionRows(reportId);
-    const recipients = rows.map((row) => row.recipientUserId);
-    expect(recipients).toEqual(
-      expect.arrayContaining([superAdmin.id, admin.id]),
-    );
-    expect(
-      rows.find((row) => row.recipientUserId === admin.id)?.body,
-    ).toContain("submitted by Hana Test");
+    expect(rows.map((row) => row.recipientUserId)).toEqual([chosen.id]);
+    expect(rows[0]?.body).toContain("submitted by Hana Test");
+    const texted = rows.map((row) => row.recipientUserId);
+    expect(texted).not.toContain(superAdmin.id);
+    expect(texted).not.toContain(otherAdmin.id);
   });
 
   it("notifies the designated recipient as well, and sends it only once when they are also a reviewer", async () => {
@@ -281,7 +280,7 @@ describe("report SMS (Phase 4): submission notices", () => {
     ).toContain(designatedOther.id);
   });
 
-  it("excludes inactive reviewers and reviewers without a valid number", async () => {
+  it("excludes an inactive recipient and one without a valid number", async () => {
     const author = await person("Girma");
     const inactive = await person("Kidus", {
       role: "Admin",
@@ -290,40 +289,44 @@ describe("report SMS (Phase 4): submission notices", () => {
     const badNumber = await person("Liya", { role: "Admin", phone: "123" });
     const noNumber = await person("Dawit", { role: "Admin", phone: null });
     const valid = await person("Ruth", { role: "Admin" });
-    const reportId = await submit(author.id, null);
-    const recipients = (await submissionRows(reportId)).map(
-      (row) => row.recipientUserId,
-    );
-    expect(recipients).toContain(valid.id);
-    expect(recipients).not.toContain(inactive.id);
-    expect(recipients).not.toContain(badNumber.id);
-    expect(recipients).not.toContain(noNumber.id);
+    const recipientsFor = async (recipientId: string) =>
+      (await submissionRows(await submit(author.id, recipientId))).map(
+        (row) => row.recipientUserId,
+      );
+    expect(await recipientsFor(valid.id)).toEqual([valid.id]);
+    expect(await recipientsFor(inactive.id)).toEqual([]);
+    expect(await recipientsFor(badNumber.id)).toEqual([]);
+    expect(await recipientsFor(noNumber.id)).toEqual([]);
   });
 
   it("does not notify the author, even when the author is a Super Admin", async () => {
     const author = await person("Eyob", { role: "Super Admin" });
     const otherAdmin = await person("Hiwot", { role: "Admin" });
-    const reportId = await submit(author.id, null);
-    const recipients = (await submissionRows(reportId)).map(
+    const own = (await submissionRows(await submit(author.id, author.id))).map(
       (row) => row.recipientUserId,
     );
-    expect(recipients).not.toContain(author.id);
-    expect(recipients).toContain(otherAdmin.id);
+    expect(own).not.toContain(author.id);
+    const routed = (
+      await submissionRows(await submit(author.id, otherAdmin.id))
+    ).map((row) => row.recipientUserId);
+    expect(routed).toEqual([otherAdmin.id]);
   });
 
-  it("notifies reviewers of a legacy report that has no designated recipient", async () => {
+  it("falls back to the active Super Admins for a legacy report with no designated recipient, not to Admins", async () => {
     const author = await person("Samson");
     const admin = await person("Meron", { role: "Admin" });
+    const superAdmin = await person("Fana", { role: "Super Admin" });
     const reportId = await submit(author.id, null);
     const rows = await submissionRows(reportId);
-    expect(rows.map((row) => row.recipientUserId)).toContain(admin.id);
+    expect(rows.map((row) => row.recipientUserId)).toContain(superAdmin.id);
+    expect(rows.map((row) => row.recipientUserId)).not.toContain(admin.id);
     expect(rows.every((row) => row.status !== "SKIPPED")).toBe(true);
   });
 
   it("queues each submission notice once, however often the same submission is queued", async () => {
     const author = await person("Nahom");
     const admin = await person("Sara", { role: "Admin" });
-    const reportId = await submit(author.id, null);
+    const reportId = await submit(author.id, admin.id);
     const report = await prisma.report.findUniqueOrThrow({
       where: { id: reportId },
     });
@@ -331,7 +334,7 @@ describe("report SMS (Phase 4): submission notices", () => {
       prisma.$transaction((tx) =>
         reportsSms.enqueueSubmitted(tx, {
           reportId,
-          designatedRecipientId: null,
+          designatedRecipientId: admin.id,
           actorUserId: author.id,
           submittedAt: report.submittedAt,
           requestId: randomUUID(),
@@ -430,29 +433,32 @@ describe("report SMS (Phase 4): submission notices", () => {
     expect(notification).not.toBeNull();
   });
 
-  it("regression: a global Admin who is not the designated reviewer still receives the submission SMS at send time", async () => {
+  it("cancels a queued notice for an Admin who is not the designated recipient", async () => {
     const author = await person("Aster");
     const designated = await person("Bereket");
-    const globalAdmin = await person("Chaltu", { role: "Admin" });
+    const otherAdmin = await person("Chaltu", { role: "Admin" });
     const reportId = await submit(author.id, designated.id);
     const report = await prisma.report.findUniqueOrThrow({
       where: { id: reportId },
     });
     const pending = await queuePending({
-      recipientUserId: globalAdmin.id,
+      recipientUserId: otherAdmin.id,
       reportId,
       sourceDueAt: report.submittedAt!,
     });
     await dispatchMessage(pending.id);
     expect(
       await prisma.smsMessage.findUniqueOrThrow({ where: { id: pending.id } }),
-    ).toMatchObject({ status: "ACCEPTED" });
+    ).toMatchObject({
+      status: "CANCELLED",
+      lastError: "RECIPIENT_NOT_ELIGIBLE",
+    });
   });
 
   it("revalidates the recipient's current number at send time", async () => {
     const author = await person("Dagim");
     const admin = await person("Eden", { role: "Admin" });
-    const reportId = await submit(author.id, null);
+    const reportId = await submit(author.id, admin.id);
     const sourceDueAt = (
       await prisma.report.findUniqueOrThrow({ where: { id: reportId } })
     ).submittedAt!;

@@ -4459,6 +4459,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/assignable-people": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List every Department Manager and Member the caller may assign a task to, across all departments */
+    get: operations["Tasks_listAssignablePeople_v1"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/eligible-assignees": {
     parameters: {
       query?: never;
@@ -4509,6 +4526,23 @@ export interface paths {
     head?: never;
     /** Update task fields other than owners, status, progress, and assignees */
     patch: operations["Tasks_update_v1"];
+    trace?: never;
+  };
+  "/api/v1/tasks/{id}/accept": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Accept an assigned task (recorded once; the assigner is told) */
+    post: operations["Tasks_accept_v1"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/api/v1/tasks/{id}/activity": {
@@ -8171,6 +8205,10 @@ export interface components {
         | "TASK_REPORT_TO_ASSIGNED"
         | "TASK_BLOCKED"
         | "TASK_REVIEWER_CHANGED"
+        | "TASK_ACCEPTED"
+        | "TASK_STARTED"
+        | "TASK_COMMENTED"
+        | "TASK_PROGRESS_UPDATED"
         | "CREATIVE_REQUEST_SUBMITTED"
         | "CREATIVE_REQUEST_ACCEPTED"
         | "CREATIVE_REQUEST_DECLINED"
@@ -8246,6 +8284,10 @@ export interface components {
         | "TASK_REPORT_TO_ASSIGNED"
         | "TASK_BLOCKED"
         | "TASK_REVIEWER_CHANGED"
+        | "TASK_ACCEPTED"
+        | "TASK_STARTED"
+        | "TASK_COMMENTED"
+        | "TASK_PROGRESS_UPDATED"
         | "CREATIVE_REQUEST_SUBMITTED"
         | "CREATIVE_REQUEST_ACCEPTED"
         | "CREATIVE_REQUEST_DECLINED"
@@ -9236,8 +9278,20 @@ export interface components {
       updatedAt: string;
       workspaceIds: string[];
     };
+    ReportEligibleRecipient: {
+      email: string;
+      firstName: string | null;
+      /** Format: uuid */
+      id: string;
+      lastName: string | null;
+      /**
+       * @description The recipient's role, shown beside their name in the picker.
+       * @enum {string}
+       */
+      role: "DEPARTMENT_MANAGER" | "ADMIN" | "SUPER_ADMIN";
+    };
     ReportEligibleRecipientsResponse: {
-      items: components["schemas"]["ReportPersonSummary"][];
+      items: components["schemas"]["ReportEligibleRecipient"][];
     };
     ReportFactsResponse: {
       activeProjectsNow: number | null;
@@ -9747,6 +9801,10 @@ export interface components {
        */
       reportToId?: string;
     };
+    SubmitTaskDto: {
+      /** @description The assignee's final note for the reviewer, saved with the submission. */
+      completionNote?: string;
+    };
     SupplierResponse: {
       /** @example Catering */
       category: string | null;
@@ -9990,6 +10048,7 @@ export interface components {
       /** @enum {string} */
       type:
         | "CREATED"
+        | "ACCEPTED"
         | "UPDATED"
         | "ASSIGNEE_ADDED"
         | "ASSIGNEE_REMOVED"
@@ -10026,7 +10085,28 @@ export interface components {
       /** Format: date */
       toExclusive: string;
     };
+    TaskAssignablePeopleResponse: {
+      items: components["schemas"]["TaskAssignablePerson"][];
+    };
+    TaskAssignablePerson: {
+      /** Format: uuid */
+      departmentId: string;
+      departmentName: string;
+      /** Format: email */
+      email: string;
+      firstName: string | null;
+      /** Format: uuid */
+      id: string;
+      lastName: string | null;
+      /** @enum {string} */
+      role: "ADMIN" | "DEPARTMENT_MANAGER" | "DEPARTMENT_MEMBER";
+    };
     TaskAssigneeResponse: {
+      /**
+       * Format: date-time
+       * @description When this assignee accepted the task; null until they do.
+       */
+      acceptedAt: string | null;
       /** Format: date-time */
       assignedAt: string;
       /** Format: email */
@@ -10097,6 +10177,13 @@ export interface components {
     TaskResponse: {
       assignees: components["schemas"]["TaskAssigneeResponse"][];
       checklistItems: components["schemas"]["TaskChecklistItemResponse"][];
+      /**
+       * Format: date-time
+       * @description When the task was approved as complete. Null until then, and on tasks completed before this was recorded.
+       */
+      completedAt: string | null;
+      /** @description The assignee's final note submitted with the work. */
+      completionNote: string | null;
       /** Format: date-time */
       createdAt: string;
       createdBy: components["schemas"]["TaskPersonSummary"] | null;
@@ -25697,6 +25784,8 @@ export interface operations {
         authorId?: string;
         departmentId?: string;
         workspaceId?: string;
+        /** @description Only reports addressed to the caller (the review inbox). Combine with status=SUBMITTED for reports awaiting review. */
+        toMe?: boolean;
         /** @description Inclusive lower bound on period start; requires periodTo. */
         periodFrom?: string;
         /** @description Inclusive upper bound on period start; requires periodFrom and may be at most 366 days after it. */
@@ -28922,6 +29011,52 @@ export interface operations {
       };
     };
   };
+  Tasks_listAssignablePeople_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskAssignablePeopleResponse"];
+        };
+      };
+      /** @description Invalid request fields, owner, progress, or schedule */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Missing permission, outside the resolved scope, or invalid CSRF token */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
   Tasks_listEligibleAssignees_v1: {
     parameters: {
       query: {
@@ -29099,6 +29234,63 @@ export interface operations {
         "application/json": components["schemas"]["UpdateTaskDto"];
       };
     };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskResponse"];
+        };
+      };
+      /** @description Invalid request fields, owner, progress, or schedule */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Missing permission, outside the resolved scope, or invalid CSRF token */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Task not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  Tasks_accept_v1: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
     responses: {
       200: {
         headers: {
@@ -30063,7 +30255,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SubmitTaskDto"];
+      };
+    };
     responses: {
       200: {
         headers: {

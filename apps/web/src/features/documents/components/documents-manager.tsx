@@ -67,6 +67,11 @@ export function DocumentsManager({ access }: { access: CurrentAccess }) {
       grant.permissionKey === "document.create" &&
       (grant.scope === "ORGANIZATION" || grant.scope === "DEPARTMENT"),
   );
+  const canEdit = access.grants.some(
+    (grant) =>
+      grant.permissionKey === "document.update" &&
+      (grant.scope === "ORGANIZATION" || grant.scope === "DEPARTMENT"),
+  );
   const canDelete = access.grants.some(
     (grant) =>
       grant.permissionKey === "document.delete" &&
@@ -194,6 +199,7 @@ export function DocumentsManager({ access }: { access: CurrentAccess }) {
         }}
         projects={optionsQuery.data?.projects ?? []}
         canShare={canShare}
+        canEdit={canEdit}
         getDocument={getDocument}
         onUpdate={(id, values) => mutations.update.mutateAsync({ id, values })}
         onChanged={() => void listQuery.refetch()}

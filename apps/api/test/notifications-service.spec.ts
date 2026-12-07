@@ -261,7 +261,7 @@ describe("NotificationsService", () => {
       NotificationType.NEW_MESSAGE,
     ]);
     const result = await service.listPreferences(ACTOR);
-    expect(result.items).toHaveLength(10);
+    expect(result.items).toHaveLength(14);
     expect(result.items).toEqual(
       expect.arrayContaining([
         { type: NotificationType.NEW_MESSAGE, muted: true },

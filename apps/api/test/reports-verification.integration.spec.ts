@@ -557,7 +557,9 @@ describe("EVE-167 report verification", () => {
     expect(created.status).toBe(201);
     const id = body<ReportBody>(created).id;
     const path = `${api}/${id}`;
-    const submitted = await as(member, "post", `${path}/submit`);
+    const submitted = await as(member, "post", `${path}/submit`).send({
+      reportToId: manager.id,
+    });
     expect(submitted.status).toBe(200);
     expect(body<ReportBody>(submitted).status).toBe("SUBMITTED");
     expect(
@@ -583,7 +585,13 @@ describe("EVE-167 report verification", () => {
     });
     expect(requested.status).toBe(200);
     expect(body<ReportBody>(requested).status).toBe("CHANGES_REQUESTED");
-    expect((await as(member, "post", `${path}/submit`)).status).toBe(409);
+    expect(
+      (
+        await as(member, "post", `${path}/submit`).send({
+          reportToId: manager.id,
+        })
+      ).status,
+    ).toBe(409);
     const redrafted = await as(member, "patch", path).send({
       challenges: "Weather delayed one rehearsal",
     });
@@ -598,7 +606,13 @@ describe("EVE-167 report verification", () => {
     });
     expect(firstReview?.id).toBeTruthy();
     expect(Date.parse(firstReview?.reviewedAt ?? "")).not.toBeNaN();
-    expect((await as(member, "post", `${path}/submit`)).status).toBe(200);
+    expect(
+      (
+        await as(member, "post", `${path}/submit`).send({
+          reportToId: manager.id,
+        })
+      ).status,
+    ).toBe(200);
     const final = await as(reviewer, "post", `${path}/reviews`).send({
       outcome: "REVIEWED",
       note: "Accepted",

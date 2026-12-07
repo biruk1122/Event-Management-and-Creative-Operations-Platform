@@ -47,14 +47,14 @@ beforeEach(() => {
   });
   vi.mocked(listLetterFiles).mockReset().mockResolvedValue([]);
 });
-function setup() {
+function setup(grants: CurrentAccess["grants"] = []) {
   return render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <LetterDetailsView access={access} letterId="letter-1" />
+      <LetterDetailsView access={{ ...access, grants }} letterId="letter-1" />
     </QueryClientProvider>,
   );
 }
@@ -81,4 +81,32 @@ it("does not display an empty edit form when a letter is missing", async () => {
     "This letter no longer exists.",
   );
   expect(listLetterFiles).not.toHaveBeenCalled();
+});
+
+it("offers attachment upload to someone who may update letters", async () => {
+  setup([{ permissionKey: "letter.update", scope: "DEPARTMENT" }]);
+  expect(await screen.findByText("No attachments yet.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Choose letter attachments")).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Attach file" })).toBeDisabled();
+});
+
+it("shows a read-only viewer the attachments but no upload control", async () => {
+  vi.mocked(listLetterFiles).mockResolvedValue([
+    {
+      id: "file-1",
+      filename: "scan.pdf",
+      mediaType: "application/pdf",
+      sizeBytes: 2048,
+      state: "available",
+      createdAt: "2026-10-22T00:00:00Z",
+    },
+  ]);
+  setup([{ permissionKey: "letter.read", scope: "DEPARTMENT" }]);
+  expect(await screen.findByText(/scan.pdf/)).toBeInTheDocument();
+  expect(
+    screen.queryByLabelText("Choose letter attachments"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Attach file" }),
+  ).not.toBeInTheDocument();
 });

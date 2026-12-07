@@ -662,6 +662,8 @@ const DEPARTMENT_MANAGER_GRANTS: readonly GrantDefinition[] = [
   // a task but never attach a file to it - the create-task form's attachment
   // step needs the same department-scoped grant Super Admin already holds.
   { permissionKey: "task.attachment.create", scope: "DEPARTMENT" },
+  // A manager comments on the department tasks they manage.
+  { permissionKey: "task.comment.create", scope: "DEPARTMENT" },
   // The full two-tier workflow requires every assignee tier to be able to
   // self-report, not just Department Member: Super Admin assigns a task to
   // a Department Manager, who must update its progress/status and submit it

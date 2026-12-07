@@ -40,6 +40,7 @@ const SUPER_ADMIN = person("super-1", "Sydney", "Root");
 const MEMBER = {
   ...person("member-1", "Robin", "Doer"),
   assignedAt: "2026-09-12T09:00:00.000Z",
+  acceptedAt: null,
 };
 
 function underReview(overrides: Partial<Task> = {}): Task {

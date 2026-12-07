@@ -35,9 +35,17 @@ export class ReportSourceSummary {
     string | null;
 }
 
+export class ReportEligibleRecipient extends ReportPersonSummary {
+  @ApiProperty({
+    enum: ["DEPARTMENT_MANAGER", "ADMIN", "SUPER_ADMIN"],
+    description: "The recipient's role, shown beside their name in the picker.",
+  })
+  role!: "DEPARTMENT_MANAGER" | "ADMIN" | "SUPER_ADMIN";
+}
+
 export class ReportEligibleRecipientsResponse {
-  @ApiProperty({ type: [ReportPersonSummary] })
-  items!: ReportPersonSummary[];
+  @ApiProperty({ type: [ReportEligibleRecipient] })
+  items!: ReportEligibleRecipient[];
 }
 
 export class ReportResponse {
