@@ -182,6 +182,66 @@ describe("SharedRecordsService", () => {
     });
   });
 
+  describe("source letter privacy", () => {
+    const fromLetter = () =>
+      makeDocument({
+        sourceLetterId: "letter-1",
+        sourceLetterReferenceNumber: "LCM-OTH-2026-001",
+      });
+
+    it("hides the parent letter id and reference from a recipient with no share on that letter", async () => {
+      sharing.findActiveForDocumentAndUser.mockResolvedValue({
+        scope: "VIEW_AND_DOWNLOAD",
+      });
+      sharing.findActiveForLetterAndUser.mockResolvedValue(null);
+      documents.findById.mockResolvedValue(fromLetter());
+      const result = await service.getDocument(ACTOR, "document-1");
+      expect(result.sourceLetterId).toBeNull();
+      expect(result.sourceLetterReferenceNumber).toBeNull();
+      expect(JSON.stringify(result)).not.toContain("letter-1");
+      expect(JSON.stringify(result)).not.toContain("LCM-OTH-2026-001");
+    });
+
+    it("still shows the parent letter to a recipient who was also given that letter", async () => {
+      sharing.findActiveForDocumentAndUser.mockResolvedValue({ scope: "VIEW" });
+      sharing.findActiveForLetterAndUser.mockResolvedValue({ scope: "VIEW" });
+      documents.findById.mockResolvedValue(fromLetter());
+      const result = await service.getDocument(ACTOR, "document-1");
+      expect(result.sourceLetterId).toBe("letter-1");
+      expect(result.sourceLetterReferenceNumber).toBe("LCM-OTH-2026-001");
+    });
+
+    it("redacts the link in the shared list too, keeping letters the recipient can see", async () => {
+      sharing.listSharedDocumentIds.mockResolvedValue([
+        "document-1",
+        "document-2",
+      ]);
+      sharing.listSharedLetterIds.mockResolvedValue(["letter-2"]);
+      documents.list.mockResolvedValue({
+        items: [
+          fromLetter(),
+          makeDocument({
+            id: "document-2",
+            sourceLetterId: "letter-2",
+            sourceLetterReferenceNumber: "LCM-OTH-2026-002",
+          }),
+        ],
+        total: 2,
+      });
+      const result = await service.listDocuments(ACTOR, {
+        page: 1,
+        pageSize: 25,
+        sort: "createdAt",
+        order: "desc",
+      } as never);
+      expect(result.items[0]).toMatchObject({
+        sourceLetterId: null,
+        sourceLetterReferenceNumber: null,
+      });
+      expect(result.items[1]).toMatchObject({ sourceLetterId: "letter-2" });
+    });
+  });
+
   describe("shared attachment contract", () => {
     it("readSharedLetterAttachmentContext 404s a VIEW-only share", async () => {
       sharing.findActiveForLetterAndUser.mockResolvedValue({ scope: "VIEW" });

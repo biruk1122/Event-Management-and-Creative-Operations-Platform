@@ -68,6 +68,26 @@ function toDocumentResponse(document: DocumentRecord): DocumentResponse {
 }
 
 /**
+ * Hides the source-letter link (id and reference number) from a recipient who
+ * has no share on that letter. The relationship stays stored on the document.
+ */
+function withVisibleSourceLetter(
+  response: DocumentResponse,
+  visibleLetterIds: ReadonlySet<string>,
+): DocumentResponse {
+  if (
+    response.sourceLetterId === null ||
+    visibleLetterIds.has(response.sourceLetterId)
+  )
+    return response;
+  return {
+    ...response,
+    sourceLetterId: null,
+    sourceLetterReferenceNumber: null,
+  };
+}
+
+/**
  * The shared-with-me surface (EMP-02): reads for ANY authenticated active
  * employee of a letter/document explicitly shared with them, directly or
  * via an active all-employees grant. Wholly independent of
@@ -154,8 +174,13 @@ export class SharedRecordsService {
       page: query.page,
       pageSize: query.pageSize,
     });
+    const visibleLetterIds = new Set(
+      await this.sharing.listSharedLetterIds(actingUserId),
+    );
     return {
-      items: result.items.map(toDocumentResponse),
+      items: result.items.map((document) =>
+        withVisibleSourceLetter(toDocumentResponse(document), visibleLetterIds),
+      ),
       page: query.page,
       pageSize: query.pageSize,
       total: result.total,
@@ -173,7 +198,25 @@ export class SharedRecordsService {
     if (!share) throw sharedRecordNotFound();
     const document = await this.documents.findById(documentId);
     if (!document) throw sharedRecordNotFound();
-    return { ...toDocumentResponse(document), shareScope: share.scope };
+    // The parent letter is revealed only to a recipient who can themselves see
+    // that letter; sharing a document never exposes the letter it came from.
+    const sourceLetterShared =
+      document.sourceLetterId !== null &&
+      (await this.sharing.findActiveForLetterAndUser(
+        document.sourceLetterId,
+        actingUserId,
+      )) !== null;
+    return {
+      ...withVisibleSourceLetter(
+        toDocumentResponse(document),
+        new Set(
+          sourceLetterShared && document.sourceLetterId
+            ? [document.sourceLetterId]
+            : [],
+        ),
+      ),
+      shareScope: share.scope,
+    };
   }
 
   // --- Internal surface reused by FileManagementService for a shared

@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { AttachmentDropzone } from "@/components/ui/attachment-dropzone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,11 +37,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  ACCEPTED_FILE_TYPES,
-  fileSelectionError,
-  formatFileSize,
-} from "@/features/files/lib/file-types";
+import { AttachmentUploader } from "@/features/files/components/attachment-uploader";
+import { formatFileSize } from "@/features/files/lib/file-types";
 import { ShareDialog } from "@/features/sharing";
 
 import {
@@ -110,6 +106,9 @@ interface DocumentDetailsViewProps {
   documentId: string;
   projects: readonly { id: string; name: string }[];
   canShare: boolean;
+  /** Whether the caller may attach a file (document.update). Read-only
+   * viewers never see an upload control. */
+  canEdit?: boolean;
   /** Opens straight into the edit form, as when Edit is chosen on the list. */
   startEditing?: boolean;
   getDocument?: GetDocument;
@@ -128,6 +127,7 @@ export function DocumentDetailsView({
   documentId,
   projects,
   canShare,
+  canEdit = false,
   startEditing = false,
   getDocument = defaultGetDocument,
   onUpdate,
@@ -143,10 +143,6 @@ export function DocumentDetailsView({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadBusy, setUploadBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,35 +204,13 @@ export function DocumentDetailsView({
     setSaveError(ACTION_ERRORS[outcome.status] ?? ACTION_ERRORS.unexpected!);
   }
 
-  function pickFiles(files: File[]) {
-    const file = files[0];
-    if (!file) return;
-    const error = fileSelectionError(file);
-    if (error) {
-      setUploadError(error);
-      setSelectedFile(null);
-      return;
-    }
-    setUploadError(null);
-    setSelectedFile(file);
-  }
-
-  async function attachFile() {
-    if (!selectedFile) return;
-    setUploadBusy(true);
-    setUploadError(null);
-    try {
-      const updated = await uploadDocumentFile(documentId, selectedFile);
-      setDocument(updated);
-      setSelectedFile(null);
-      onChanged(updated);
-    } catch (error) {
-      setUploadError(
-        error instanceof Error ? error.message : "Upload failed. Try again.",
-      );
-    } finally {
-      setUploadBusy(false);
-    }
+  // The upload helper reports success; reload the document so its file
+  // details (name, size, download) appear.
+  async function refreshAfterUpload() {
+    const refreshed = await getDocument(documentId);
+    if (!refreshed) return;
+    setDocument(refreshed);
+    onChanged(refreshed);
   }
 
   if (status === "loading") {
@@ -545,39 +519,15 @@ export function DocumentDetailsView({
               Download
             </Button>
           </div>
-        ) : editing ? (
+        ) : canEdit || editing ? (
           <div className="space-y-4">
-            {uploadError ? (
-              <Alert variant="destructive">
-                <AlertTitle>{uploadError}</AlertTitle>
-              </Alert>
-            ) : null}
-            <AttachmentDropzone
+            <p className="text-primary/70 text-sm">No file attached yet.</p>
+            <AttachmentUploader
               inputLabel="Choose document file"
-              disabled={uploadBusy}
-              accept={ACCEPTED_FILE_TYPES.join(",")}
               multiple={false}
-              hint="PDF, images, text, CSV, or Office documents up to 100 MB."
-              onFiles={pickFiles}
+              upload={(file) => uploadDocumentFile(documentId, file)}
+              onUploaded={() => void refreshAfterUpload()}
             />
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedFile ? (
-                <p className="text-primary/70 min-w-0 truncate text-sm">
-                  {selectedFile.name}
-                </p>
-              ) : null}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!selectedFile || uploadBusy}
-                aria-busy={uploadBusy}
-                onClick={() => void attachFile()}
-              >
-                <Paperclip aria-hidden="true" data-icon="inline-start" />
-                {uploadBusy ? "Attaching…" : "Attach file"}
-              </Button>
-            </div>
           </div>
         ) : (
           <p className="text-primary/70 text-sm">No file attached yet.</p>

@@ -24,7 +24,15 @@ const document = {
   uploadedById: null,
 } as unknown as DocumentRecord;
 
-function setup({ startEditing = false }: { startEditing?: boolean } = {}) {
+function setup({
+  startEditing = false,
+  canEdit = false,
+  record = document,
+}: {
+  startEditing?: boolean;
+  canEdit?: boolean;
+  record?: DocumentRecord;
+} = {}) {
   const onUpdate = vi.fn(async () => ({
     status: "success" as const,
     document,
@@ -35,8 +43,9 @@ function setup({ startEditing = false }: { startEditing?: boolean } = {}) {
       documentId="doc-1"
       projects={[]}
       canShare={false}
+      canEdit={canEdit}
       startEditing={startEditing}
-      getDocument={async () => document}
+      getDocument={async () => record}
       onUpdate={onUpdate}
       onChanged={vi.fn()}
     />,
@@ -78,5 +87,41 @@ describe("DocumentDetailsView", () => {
       "href",
       "/documents",
     );
+  });
+
+  const withoutFile = {
+    ...document,
+    fileAvailable: false,
+    fileId: null,
+    originalFilename: null,
+    sizeBytes: null,
+  } as unknown as DocumentRecord;
+
+  it("lets an editor attach a file from the read-only page when none is attached", async () => {
+    setup({ canEdit: true, record: withoutFile });
+    await screen.findByRole("heading", { name: "Annual budget" });
+    expect(screen.getByLabelText("Choose document file")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Attach file" })).toBeDisabled();
+  });
+
+  it("shows a read-only viewer no upload control", async () => {
+    setup({ canEdit: false, record: withoutFile });
+    await screen.findByRole("heading", { name: "Annual budget" });
+    expect(screen.getByText("No file attached yet.")).toBeVisible();
+    expect(
+      screen.queryByLabelText("Choose document file"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Attach file" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers download, and no second upload, once a file is attached", async () => {
+    setup({ canEdit: true });
+    await screen.findByRole("heading", { name: "Annual budget" });
+    expect(screen.getByRole("button", { name: /Download/ })).toBeVisible();
+    expect(
+      screen.queryByLabelText("Choose document file"),
+    ).not.toBeInTheDocument();
   });
 });
