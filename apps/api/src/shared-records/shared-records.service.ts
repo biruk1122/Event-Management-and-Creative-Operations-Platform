@@ -70,6 +70,9 @@ function toDocumentResponse(document: DocumentRecord): DocumentResponse {
 /**
  * Hides the source-letter link (id and reference number) from a recipient who
  * has no share on that letter. The relationship stays stored on the document.
+ * A document created from a letter is typed "Letter", which would also reveal
+ * where it came from, so it reads as "Other" to that recipient. A document an
+ * employee typed as "Letter" themselves has no source letter and is unchanged.
  */
 function withVisibleSourceLetter(
   response: DocumentResponse,
@@ -84,6 +87,8 @@ function withVisibleSourceLetter(
     ...response,
     sourceLetterId: null,
     sourceLetterReferenceNumber: null,
+    documentType:
+      response.documentType === "LETTER" ? "OTHER" : response.documentType,
   };
 }
 
