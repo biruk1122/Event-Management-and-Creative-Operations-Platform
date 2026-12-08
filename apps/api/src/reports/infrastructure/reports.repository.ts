@@ -63,17 +63,17 @@ const include = {
 export type ReportRecord = Prisma.ReportGetPayload<{ include: typeof include }>;
 
 export interface ReportVisibility {
+  /**
+   * The reader. Reports follow the reporting chain: a reader sees the reports
+   * they wrote and the submitted reports sent to them (or that they decided),
+   * whatever their grant scope. See `readableWhere`.
+   */
+  viewerId: string;
+  /** Grant scope of the checked permission; used by creation and
+   * attachment checks, not by reading. */
   organization: boolean;
   departmentId?: string;
-  /** Departments the caller oversees read-only (EVE-229). */
-  overseenDepartmentIds?: string[];
   selfUserId?: string;
-  /**
-   * Set for an Admin reading at organization scope. An Admin reads every
-   * report except one authored by, or addressed to, another Admin or a Super
-   * Admin, so a report routed to one Admin is not exposed to the others.
-   */
-  adminUserId?: string;
 }
 
 export interface ListReportsInput {
@@ -85,8 +85,14 @@ export interface ListReportsInput {
   workspaceId?: string;
   /** Only reports addressed to this person (the review inbox). */
   reportToId?: string;
+  /** Any of these statuses; wins over `status`. */
+  statuses?: ReportStatus[];
+  /** Case-insensitive title search. */
+  search?: string;
   periodFrom?: Date;
   periodTo?: Date;
+  /** Activity date in [from, to): see `activityWhere`. */
+  activity?: { from: Date; to: Date };
   page: number;
   pageSize: number;
 }
@@ -104,51 +110,43 @@ export interface ReportWrite {
   sourceReportIds?: string[];
 }
 
-/** Reports an Admin may not read: another reviewer's reporting line. */
-function hiddenFromAdminWhere(adminId: string): Prisma.ReportWhereInput {
+/**
+ * Who reads a report: its author, always (drafts included), and once it is
+ * submitted, the person it was sent to and anyone who decided it. A Super
+ * Admin therefore sees what Admins send them, an Admin what Managers and
+ * Members send them, a Manager what Members send them, a Member their own.
+ * Every read (list, summary, detail, review, files, export) goes through it.
+ */
+export function readableWhere(viewerId: string): Prisma.ReportWhereInput {
   return {
-    NOT: {
-      AND: [
-        { authorId: { not: adminId } },
-        { OR: [{ reportToId: null }, { reportToId: { not: adminId } }] },
-        {
-          OR: [
-            {
-              reportTo: {
-                roleAssignment: {
-                  role: {
-                    isSystem: true,
-                    name: { in: ["Admin", "Super Admin"] },
-                  },
-                },
-              },
-            },
-            {
-              author: {
-                roleAssignment: { role: { isSystem: true, name: "Admin" } },
-              },
-            },
-          ],
-        },
-      ],
-    },
+    OR: [
+      { authorId: viewerId },
+      {
+        status: { not: "DRAFT" },
+        OR: [{ reportToId: viewerId }, { reviewerId: viewerId }],
+      },
+    ],
   };
 }
 
 function visibilityWhere(
   visibility: ReportVisibility,
 ): Prisma.ReportWhereInput {
-  if (visibility.organization)
-    return visibility.adminUserId
-      ? hiddenFromAdminWhere(visibility.adminUserId)
-      : {};
-  const or: Prisma.ReportWhereInput[] = [];
-  if (visibility.departmentId)
-    or.push({ departmentId: visibility.departmentId });
-  if (visibility.overseenDepartmentIds?.length)
-    or.push({ departmentId: { in: visibility.overseenDepartmentIds } });
-  if (visibility.selfUserId) or.push({ authorId: visibility.selfUserId });
-  return { OR: or };
+  return readableWhere(visibility.viewerId);
+}
+
+/**
+ * A report's activity date is its latest submission, or its creation for a
+ * draft that was never submitted (a draft has no submission time). The
+ * Reports page's date range and summary both use it.
+ */
+function activityWhere(from: Date, to: Date): Prisma.ReportWhereInput {
+  return {
+    OR: [
+      { submittedAt: { gte: from, lt: to } },
+      { submittedAt: null, createdAt: { gte: from, lt: to } },
+    ],
+  };
 }
 
 @Injectable()
@@ -257,27 +255,98 @@ export class ReportsRepository {
     };
   }
 
+  /**
+   * Rows behind the Reports page summary, limited to what the caller may
+   * read: reports whose activity date (latest submission, or creation for a
+   * never-submitted draft) is in [from, to).
+   */
+  async summaryRows(input: {
+    visibility: ReportVisibility;
+    departmentId?: string;
+    from: Date;
+    to: Date;
+  }) {
+    return this.db.report.findMany({
+      where: {
+        AND: [
+          visibilityWhere(input.visibility),
+          ...(input.departmentId ? [{ departmentId: input.departmentId }] : []),
+          activityWhere(input.from, input.to),
+        ],
+      },
+      select: {
+        submittedAt: true,
+        createdAt: true,
+        periodEnd: true,
+        reviewedAt: true,
+        status: true,
+        type: true,
+        departmentId: true,
+        reportToId: true,
+      },
+    });
+  }
+
+  /** Departments of the reports the caller may read. */
+  async readableDepartmentIds(visibility: ReportVisibility): Promise<string[]> {
+    const rows = await this.db.report.findMany({
+      where: {
+        AND: [visibilityWhere(visibility), { departmentId: { not: null } }],
+      },
+      select: { departmentId: true },
+      distinct: ["departmentId"],
+    });
+    return rows.flatMap((row) => (row.departmentId ? [row.departmentId] : []));
+  }
+
+  async departmentNames(
+    ids: readonly string[] | "all",
+  ): Promise<{ id: string; name: string }[]> {
+    if (ids !== "all" && ids.length === 0) return [];
+    return this.db.department.findMany({
+      where: ids === "all" ? {} : { id: { in: [...ids] } },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    });
+  }
+
   async list(
     input: ListReportsInput,
   ): Promise<{ items: ReportRecord[]; total: number }> {
     const where: Prisma.ReportWhereInput = {
-      ...visibilityWhere(input.visibility),
-      ...(input.type ? { type: input.type } : {}),
-      ...(input.status ? { status: input.status } : {}),
-      ...(input.authorId ? { authorId: input.authorId } : {}),
-      ...(input.departmentId ? { departmentId: input.departmentId } : {}),
-      ...(input.workspaceId
-        ? { workspaces: { some: { workspaceId: input.workspaceId } } }
-        : {}),
-      ...(input.reportToId ? { reportToId: input.reportToId } : {}),
-      ...(input.periodFrom || input.periodTo
-        ? {
-            periodStart: {
-              ...(input.periodFrom ? { gte: input.periodFrom } : {}),
-              ...(input.periodTo ? { lte: input.periodTo } : {}),
-            },
-          }
-        : {}),
+      AND: [
+        visibilityWhere(input.visibility),
+        {
+          ...(input.type ? { type: input.type } : {}),
+          ...(input.statuses?.length
+            ? { status: { in: input.statuses } }
+            : input.status
+              ? { status: input.status }
+              : {}),
+          ...(input.authorId ? { authorId: input.authorId } : {}),
+          ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+          ...(input.workspaceId
+            ? { workspaces: { some: { workspaceId: input.workspaceId } } }
+            : {}),
+          ...(input.reportToId ? { reportToId: input.reportToId } : {}),
+          ...(input.search
+            ? {
+                title: { contains: input.search, mode: "insensitive" as const },
+              }
+            : {}),
+          ...(input.periodFrom || input.periodTo
+            ? {
+                periodStart: {
+                  ...(input.periodFrom ? { gte: input.periodFrom } : {}),
+                  ...(input.periodTo ? { lte: input.periodTo } : {}),
+                },
+              }
+            : {}),
+        },
+        ...(input.activity
+          ? [activityWhere(input.activity.from, input.activity.to)]
+          : []),
+      ],
     };
     const [items, total] = await this.db.$transaction([
       this.db.report.findMany({

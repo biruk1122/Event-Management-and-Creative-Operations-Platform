@@ -6,11 +6,13 @@ import { fieldErrorsOf, isProblemDetails } from "@/lib/api/problem-details";
 
 import type {
   CreateReport,
+  Report,
   ReportDetail,
   ReportFilters,
   ReportList,
   ReviewOutcome,
 } from "../lib/report-presentation";
+import type { ReportsSummary } from "../lib/reports-dashboard";
 
 type ListQuery = NonNullable<
   operations["Reports_list_v1"]["parameters"]["query"]
@@ -92,6 +94,12 @@ export async function listReports(
   if (params.departmentId) query.departmentId = params.departmentId;
   if (params.workspaceId) query.workspaceId = params.workspaceId;
   if (params.toMe) query.toMe = "true";
+  if (params.statuses?.length) query.statuses = params.statuses.join(",");
+  if (params.q?.trim()) query.q = params.q.trim();
+  if (params.from && params.to) {
+    query.from = params.from;
+    query.to = params.to;
+  }
   if (params.periodFrom && params.periodTo) {
     query.periodFrom = params.periodFrom;
     query.periodTo = params.periodTo;
@@ -251,4 +259,50 @@ export async function exportReport(id: string): Promise<ReportDetail> {
   );
   if (!data) throw requestError(error, response.status);
   return data;
+}
+
+export interface ReportsSummaryParams {
+  from: string;
+  to: string;
+  departmentId?: string | null;
+}
+
+/** The Reports dashboard summary over the reports the caller may read. */
+export async function getReportsSummary(
+  params: ReportsSummaryParams,
+  signal?: AbortSignal,
+): Promise<ReportsSummary> {
+  const { data, error, response } = await browserApi.GET(
+    "/api/v1/reports/summary",
+    {
+      params: {
+        query: {
+          from: params.from,
+          to: params.to,
+          ...(params.departmentId ? { departmentId: params.departmentId } : {}),
+        },
+      },
+      ...(signal ? { signal } : {}),
+      cache: "no-store",
+    },
+  );
+  if (!data) throw requestError(error, response.status);
+  return data;
+}
+
+/** Most reports one raw-data export reads (50 pages of 100). */
+export const EXPORT_REPORT_LIMIT = 5_000;
+
+/** Every visible report matching the filters, for the raw-data export. */
+export async function listReportsForExport(
+  filters: ReportFilters,
+): Promise<{ items: Report[]; truncated: boolean }> {
+  const items: Report[] = [];
+  for (let page = 1; ; page += 1) {
+    const result = await listReports({ ...filters, page, pageSize: 100 });
+    items.push(...result.items);
+    if (items.length >= result.total || result.items.length === 0)
+      return { items, truncated: false };
+    if (items.length >= EXPORT_REPORT_LIMIT) return { items, truncated: true };
+  }
 }

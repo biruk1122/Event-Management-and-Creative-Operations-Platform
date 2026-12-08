@@ -232,7 +232,7 @@ export function PromotionWorkspaceScreen() {
         ) : current === "partnerships" ? (
           <PartnersScreen readOnly={context.readOnly} />
         ) : current === "reports" ? (
-          <ReportsScreen readOnly={context.readOnly} />
+          <ReportsScreen readOnly={context.readOnly} embedded />
         ) : null}
       </section>
     </div>

@@ -834,35 +834,77 @@ describe("Admin coordination, per-task reporting recipients and role guards", ()
         (await as(admin, "post", reviewPath).send({ outcome: "REVIEWED" }))
           .status,
       ).toBe(403);
+      // Each Super Admin sees only what was sent to them, so another Super
+      // Admin cannot reach it; the chosen one decides.
       expect(
         (
           await as(superAdmin2, "post", reviewPath).send({
             outcome: "REVIEWED",
           })
         ).status,
-      ).toBe(200); // Super Admin is the organization's final authority.
+      ).toBe(403);
+      expect(
+        (
+          await as(superAdmin, "post", reviewPath).send({
+            outcome: "REVIEWED",
+          })
+        ).status,
+      ).toBe(200);
     });
 
-    it("lets only Super Admin re-route a submitted, unreviewed report", async () => {
-      const report = await createReport(secondProductionMember, "2026-10-05");
+    it("lets only Super Admin re-route a submitted, unreviewed report sent to them", async () => {
+      // A Member's report sent to a Manager is not Super Admin's to see, so
+      // it is not theirs to re-route either.
+      const memberReport = await createReport(
+        secondProductionMember,
+        "2026-10-05",
+      );
       await as(
         secondProductionMember,
         "post",
-        `/api/v1/reports/${report.id}/submit`,
+        `/api/v1/reports/${memberReport.id}/submit`,
       ).send({ reportToId: productionManager.id });
+      expect(
+        (
+          await as(
+            superAdmin,
+            "put",
+            `/api/v1/reports/${memberReport.id}/recipient`,
+          ).send({ reportToId: admin.id })
+        ).status,
+      ).toBe(403);
+
+      // An Admin's report sent to one Super Admin can be passed to another.
+      const report = await createReport(admin, "2026-10-05");
+      await as(admin, "post", `/api/v1/reports/${report.id}/submit`).send({
+        reportToId: superAdmin.id,
+      });
       const path = `/api/v1/reports/${report.id}/recipient`;
       expect(
-        (await as(admin, "put", path).send({ reportToId: admin.id })).status,
+        (await as(admin, "put", path).send({ reportToId: superAdmin2.id }))
+          .status,
+      ).toBe(403);
+      // The other Super Admin was not sent it, so cannot reach it.
+      expect(
+        (
+          await as(superAdmin2, "put", path).send({
+            reportToId: superAdmin2.id,
+          })
+        ).status,
       ).toBe(403);
       const invalid = await as(superAdmin, "put", path).send({
         reportToId: productionMember.id,
       });
       expect(invalid.status).toBe(400);
       const ok = await as(superAdmin, "put", path).send({
-        reportToId: admin.id,
+        reportToId: superAdmin2.id,
       });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-      expect(body<ReportBody>(ok).reportToId).toBe(admin.id);
+      expect(body<ReportBody>(ok).reportToId).toBe(superAdmin2.id);
+      // Now it is the new recipient's to read.
+      expect(
+        (await as(superAdmin2, "get", `/api/v1/reports/${report.id}`)).status,
+      ).toBe(200);
     });
 
     it("keeps reports confidential to their scope", async () => {

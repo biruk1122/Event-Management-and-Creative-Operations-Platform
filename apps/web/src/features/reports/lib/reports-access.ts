@@ -9,7 +9,9 @@ function holds(grants: readonly Grant[], key: string): boolean {
 export function reportAbilities(access: CurrentAccess) {
   return {
     canRead: holds(access.grants, "report.read"),
-    canCreate: holds(access.grants, "report.create"),
+    // Super Admin receives reports and never writes one; the API agrees.
+    canCreate:
+      access.role !== "SUPER_ADMIN" && holds(access.grants, "report.create"),
     canSubmit: holds(access.grants, "report.submit"),
     canAttach: holds(access.grants, "report.attachment.create"),
     // Holding the grant only makes the review UI possible; each report is

@@ -36,6 +36,11 @@ import type {
   UpdateReportDto,
 } from "./dto/report-input.dto.js";
 import type { ListReportsQueryDto } from "./dto/list-reports-query.dto.js";
+import type { ReportsSummaryQueryDto } from "./dto/reports-summary-query.dto.js";
+import {
+  buildReportsSummary,
+  summaryWindow,
+} from "./reports-summary.domain.js";
 import {
   ReportsRepository,
   type ReportRecord,
@@ -47,6 +52,7 @@ import type {
   ReportDetailResponse,
   ReportEligibleRecipientsResponse,
   ReportResponse,
+  ReportsSummaryResponse,
 } from "./reports.contracts.js";
 import {
   reportCampaignRequired,
@@ -250,40 +256,25 @@ export class ReportsService {
     const departmentId = department
       ? await this.repo.findUserDepartmentId(userId)
       : null;
-    // Read-only oversight (EVE-229): reading, and loading a report to review
-    // it. `canReviewReport` still limits the review decision to the
-    // recipient, so an overseeing manager reviews only reports sent to them.
-    const overseenDepartmentIds = organization
-      ? []
-      : await this.permissions.overseenDepartmentIdsFor(userId, key);
-    // An Admin reads organization-wide, except a report routed through another
-    // Admin or Super Admin: only the named recipient (and Super Admin) see it.
-    const adminUserId =
-      organization && (await this.actorRole(userId)) === "ADMIN"
-        ? userId
-        : undefined;
     return {
+      viewerId: userId,
       organization,
-      ...(adminUserId ? { adminUserId } : {}),
       ...(departmentId ? { departmentId } : {}),
-      ...(overseenDepartmentIds.length > 0 ? { overseenDepartmentIds } : {}),
       ...(self ? { selfUserId: userId } : {}),
     };
   }
 
+  /** Mirrors `readableWhere`: the author, or once submitted, the person
+   * the report was sent to or who decided it. */
   private authorized(
     report: ReportRecord,
     visibility: ReportVisibility,
   ): boolean {
+    const viewer = visibility.viewerId;
+    if (report.authorId === viewer) return true;
     return (
-      visibility.organization ||
-      (!!visibility.departmentId &&
-        report.departmentId === visibility.departmentId) ||
-      (!!report.departmentId &&
-        (visibility.overseenDepartmentIds ?? []).includes(
-          report.departmentId,
-        )) ||
-      (!!visibility.selfUserId && report.authorId === visibility.selfUserId)
+      report.status !== "DRAFT" &&
+      (report.reportToId === viewer || report.reviewerId === viewer)
     );
   }
 
@@ -299,11 +290,6 @@ export class ReportsService {
       throw reportNotFound();
     }
     if (!this.authorized(report, visibility)) throw permissionDenied();
-    if (
-      visibility.adminUserId &&
-      !(await this.repo.isVisible(report.id, visibility))
-    )
-      throw permissionDenied();
     return report;
   }
 
@@ -399,7 +385,13 @@ export class ReportsService {
               source.authorRoleIsSystem &&
               source.authorRoleName !== null &&
               platformRole(source.authorRoleName) === "DEPARTMENT_MANAGER",
-          );
+          ) &&
+          // Only reports the Admin may read: the ones sent to them.
+          (
+            await Promise.all(
+              sourceReportIds.map((id) => this.repo.isVisible(id, visibility)),
+            )
+          ).every(Boolean);
         if (!valid) throw reportSourceInvalid();
       }
     }
@@ -437,8 +429,17 @@ export class ReportsService {
         periodTo.getTime() - periodFrom.getTime() > 366 * 86_400_000)
     )
       throw reportInvalidRange();
+    if (!!query.from !== !!query.to) throw reportInvalidRange();
+    const activity =
+      query.from && query.to ? summaryWindow(query.from, query.to) : null;
+    if (query.from && !activity) throw reportInvalidRange();
     const result = await this.repo.list({
       visibility,
+      ...(activity
+        ? { activity: { from: activity.start, to: activity.endExclusive } }
+        : {}),
+      ...(query.statuses?.length ? { statuses: query.statuses } : {}),
+      ...(query.q ? { search: query.q } : {}),
       ...(query.type ? { type: query.type } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.authorId ? { authorId: query.authorId } : {}),
@@ -455,6 +456,56 @@ export class ReportsService {
       page: query.page,
       pageSize: query.pageSize,
       total: result.total,
+    };
+  }
+
+  /**
+   * Reports dashboard summary over the reports the caller may read - the same
+   * visibility as `list` - for an EAT date range and an optional department.
+   */
+  async summary(
+    userId: string,
+    query: ReportsSummaryQueryDto,
+  ): Promise<ReportsSummaryResponse> {
+    const visibility = await this.visibility(userId, "report.read");
+    const window = summaryWindow(query.from, query.to);
+    if (!window) throw reportInvalidRange();
+    const rows = await this.repo.summaryRows({
+      visibility,
+      ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+      from: window.previousStart,
+      to: window.endExclusive,
+    });
+    // Reviewers count only the reports waiting for their own decision; a
+    // Member reviews nothing, so they keep seeing their own pending reports.
+    const role = await this.actorRole(userId);
+    const reviews =
+      role === "SUPER_ADMIN" ||
+      role === "ADMIN" ||
+      role === "DEPARTMENT_MANAGER";
+    const summary = buildReportsSummary(
+      window,
+      rows,
+      reviews ? (row) => row.reportToId === userId : undefined,
+    );
+    // Filter options: the departments of the reports the caller may read,
+    // plus their own, never another department's name.
+    const own = await this.repo.findUserDepartmentId(userId);
+    const options = await this.repo.departmentNames([
+      ...new Set([
+        ...(await this.repo.readableDepartmentIds(visibility)),
+        ...(own ? [own] : []),
+      ]),
+    ]);
+    const names = new Map(options.map((entry) => [entry.id, entry.name]));
+    return {
+      ...summary,
+      byDepartment: summary.byDepartment.map((entry) => ({
+        ...entry,
+        name: names.get(entry.departmentId) ?? "Unknown department",
+      })),
+      departments: options,
+      asOf: new Date().toISOString(),
     };
   }
 
@@ -521,6 +572,10 @@ export class ReportsService {
     userId: string,
     input: CreateReportDto,
   ): Promise<ReportResponse> {
+    // Super Admin is the top of the reporting chain: they receive reports
+    // and never write one.
+    if ((await this.actorRole(userId)) === "SUPER_ADMIN")
+      throw permissionDenied();
     const data = await this.writeData(userId, input);
     return toResponse(await this.repo.create(userId, data));
   }

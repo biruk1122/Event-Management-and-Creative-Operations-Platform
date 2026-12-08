@@ -20,11 +20,23 @@ export function ReportCampaignField({
   id,
   value,
   disabled,
+  error,
+  classes,
   onChange,
 }: {
   id: string;
   value: string;
   disabled: boolean;
+  /** A validation message shown under the field. */
+  error?: string | undefined;
+  /** Styling for a host with its own look (the New report modal). */
+  classes?: {
+    field?: string | undefined;
+    label?: string | undefined;
+    select?: string | undefined;
+    hint?: string | undefined;
+    error?: string | undefined;
+  };
   onChange: (workspaceId: string) => void;
 }) {
   const [campaigns, setCampaigns] = useState<CampaignChoice[] | null>(null);
@@ -51,9 +63,18 @@ export function ReportCampaignField({
     return () => controller.abort();
   }, []);
 
+  const describedBy = [`${id}-hint`, error ? `${id}-error` : null]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className="space-y-2 sm:col-span-2">
-      <Label htmlFor={id}>Campaign</Label>
+    <div className={classes?.field ?? "space-y-2 sm:col-span-2"}>
+      {classes ? (
+        <label htmlFor={id} className={classes.label}>
+          Campaign
+        </label>
+      ) : (
+        <Label htmlFor={id}>Campaign</Label>
+      )}
       <select
         id={id}
         name="campaignWorkspaceId"
@@ -61,8 +82,12 @@ export function ReportCampaignField({
         required
         disabled={disabled || campaigns === null}
         onChange={(event) => onChange(event.target.value)}
-        aria-describedby={`${id}-hint`}
-        className="border-input bg-background focus-visible:ring-ring w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2"
+        aria-describedby={describedBy}
+        aria-invalid={error ? true : undefined}
+        className={
+          classes?.select ??
+          "border-input bg-background focus-visible:ring-ring w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2"
+        }
       >
         <option value="">
           {campaigns === null && !failed
@@ -75,7 +100,18 @@ export function ReportCampaignField({
           </option>
         ))}
       </select>
-      <p id={`${id}-hint`} className="text-muted-foreground text-sm">
+      {error ? (
+        <p
+          id={`${id}-error`}
+          className={classes?.error ?? "text-destructive text-sm"}
+        >
+          {error}
+        </p>
+      ) : null}
+      <p
+        id={`${id}-hint`}
+        className={classes?.hint ?? "text-muted-foreground text-sm"}
+      >
         {failed
           ? "Campaigns could not be loaded. Close the form and try again."
           : "The campaign this report closes out. Set the period to the campaign's dates."}

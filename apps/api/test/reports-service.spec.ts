@@ -186,11 +186,13 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
 
   beforeEach(() => {
     repo = {
-      findById: vi
-        .fn()
-        .mockResolvedValue(
-          makeReport({ status: "SUBMITTED", authorId: OTHER }),
-        ),
+      findById: vi.fn().mockResolvedValue(
+        makeReport({
+          status: "SUBMITTED",
+          authorId: OTHER,
+          reportToId: ACTOR,
+        }),
+      ),
       findUserDepartmentId: vi.fn().mockResolvedValue(null),
       startReview: vi
         .fn()
@@ -234,11 +236,23 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
 
   it("rejects starting review on a non-submitted report", async () => {
     repo.findById!.mockResolvedValue(
-      makeReport({ status: "DRAFT", authorId: OTHER }),
+      makeReport({
+        status: "CHANGES_REQUESTED",
+        authorId: OTHER,
+        reportToId: ACTOR,
+      }),
     );
     await expectCode(
       service.startReview(ACTOR, "report-1", "req-1"),
       "REPORT_INVALID_TRANSITION",
+    );
+    // Another person's draft is not readable at all, let alone reviewable.
+    repo.findById!.mockResolvedValue(
+      makeReport({ status: "DRAFT", authorId: OTHER, reportToId: ACTOR }),
+    );
+    await expectCode(
+      service.startReview(ACTOR, "report-1", "req-1"),
+      "PERMISSION_DENIED",
     );
     expect(repo.startReview).not.toHaveBeenCalled();
   });
@@ -255,7 +269,7 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
 
   it("allows the final decision to be made directly from SUBMITTED, skipping Under Review", async () => {
     repo.findById!.mockResolvedValue(
-      makeReport({ status: "SUBMITTED", authorId: OTHER }),
+      makeReport({ status: "SUBMITTED", authorId: OTHER, reportToId: ACTOR }),
     );
     const result = await service.review(
       ACTOR,
@@ -268,7 +282,11 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
 
   it("allows the final decision to be made from Under Review", async () => {
     repo.findById!.mockResolvedValue(
-      makeReport({ status: "UNDER_REVIEW", authorId: OTHER }),
+      makeReport({
+        status: "UNDER_REVIEW",
+        authorId: OTHER,
+        reportToId: ACTOR,
+      }),
     );
     const result = await service.review(
       ACTOR,
@@ -279,13 +297,21 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
     expect(result.status).toBe("REVIEWED");
   });
 
-  it("rejects a final decision on a draft report", async () => {
+  it("rejects a final decision on a report that is not awaiting review", async () => {
     repo.findById!.mockResolvedValue(
-      makeReport({ status: "DRAFT", authorId: OTHER }),
+      makeReport({ status: "REVIEWED", authorId: OTHER, reportToId: ACTOR }),
     );
     await expectCode(
       service.review(ACTOR, "report-1", { outcome: "REVIEWED" }, "req-1"),
       "REPORT_INVALID_TRANSITION",
+    );
+    // A draft never reaches a reviewer: it is refused as unreadable.
+    repo.findById!.mockResolvedValue(
+      makeReport({ status: "DRAFT", authorId: OTHER, reportToId: ACTOR }),
+    );
+    await expectCode(
+      service.review(ACTOR, "report-1", { outcome: "REVIEWED" }, "req-1"),
+      "PERMISSION_DENIED",
     );
     expect(repo.review).not.toHaveBeenCalled();
   });
@@ -322,7 +348,7 @@ describe("ReportsService - description field and attachments", () => {
     permissions = {
       getAccessContext: vi
         .fn()
-        .mockResolvedValue({ role: "SUPER_ADMIN", department: null }),
+        .mockResolvedValue({ role: "ADMIN", department: null }),
       getEffectiveGrants: vi.fn().mockResolvedValue([]),
       overseenDepartmentIdsFor: vi.fn().mockResolvedValue([]),
     };

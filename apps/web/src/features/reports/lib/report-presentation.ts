@@ -27,6 +27,14 @@ export interface ReportFilters {
   workspaceId?: string | null;
   /** Only reports addressed to the signed-in user (the review inbox). */
   toMe?: boolean;
+  /** Any of these statuses (a review stage); wins over `status`. */
+  statuses?: readonly ReportStatus[] | null;
+  /** Case-insensitive title search. */
+  q?: string;
+  /** Activity range, inclusive EAT dates: the latest submission, or the
+   * creation of a never-submitted draft. Both or neither. */
+  from?: string;
+  to?: string;
 }
 
 export const REPORT_TYPES: readonly ReportType[] = [

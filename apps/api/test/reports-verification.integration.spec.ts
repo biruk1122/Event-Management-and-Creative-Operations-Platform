@@ -173,7 +173,7 @@ describe("EVE-167 report verification", () => {
       otherDepartmentId,
     );
     reviewer = await principal("fixture-reviewer@reports.test", "Super Admin");
-    admin = await principal("fixture-admin@reports.test", "Super Admin");
+    admin = await principal("fixture-admin@reports.test", "Admin");
     await prisma.department.update({
       where: { id: departmentId },
       data: { managerId: manager.id },
@@ -399,6 +399,19 @@ describe("EVE-167 report verification", () => {
   });
 
   it("enforces self, department, and organization scope in detail and filtered lists", async () => {
+    // A reader sees their own reports and the submitted reports sent to
+    // them; a draft is its author's alone.
+    const submittedAt = new Date("2024-03-01T08:00:00.000Z");
+    await prisma.report.update({
+      where: { id: dailyId },
+      data: { status: "SUBMITTED", submittedAt, reportToId: manager.id },
+    });
+    await prisma.report.update({
+      where: { id: outsiderReportId },
+      data: { status: "SUBMITTED", submittedAt, reportToId: admin.id },
+    });
+    for (const viewer of [manager, reviewer])
+      expect((await as(viewer, "get", `${api}/${weeklyId}`)).status).toBe(403);
     const memberOther = await as(member, "get", `${api}/${outsiderReportId}`);
     const memberMissing = await as(
       member,
@@ -417,9 +430,13 @@ describe("EVE-167 report verification", () => {
     expect(
       (await as(manager, "get", `${api}/${outsiderReportId}`)).status,
     ).toBe(403);
+    // Sent to the Admin, it is not Super Admin's to read.
+    expect((await as(admin, "get", `${api}/${outsiderReportId}`)).status).toBe(
+      200,
+    );
     expect(
       (await as(reviewer, "get", `${api}/${outsiderReportId}`)).status,
-    ).toBe(200);
+    ).toBe(403);
     const missingOrg = await as(admin, "get", `${api}/not-a-uuid`);
     expect(missingOrg.status).toBe(404);
     expect(body<{ code: string }>(missingOrg).code).toBe("REPORT_NOT_FOUND");
@@ -436,22 +453,21 @@ describe("EVE-167 report verification", () => {
       await as(
         admin,
         "get",
-        `${api}?type=DAILY&periodFrom=2024-02-27&periodTo=2024-02-29&page=1&pageSize=2`,
+        `${api}?type=DAILY&periodFrom=2024-02-27&periodTo=2024-02-29&page=1&pageSize=1`,
       ),
     );
     const second = body<{ total: number; items: ReportBody[] }>(
       await as(
         admin,
         "get",
-        `${api}?type=DAILY&periodFrom=2024-02-27&periodTo=2024-02-29&page=2&pageSize=2`,
+        `${api}?type=DAILY&periodFrom=2024-02-27&periodTo=2024-02-29&page=2&pageSize=1`,
       ),
     );
-    expect(first.total).toBe(3);
-    expect(first.items.map((item) => item.periodStart)).toEqual([
-      "2024-02-29",
-      "2024-02-28",
-    ]);
-    expect(second.total).toBe(3);
+    // The Admin's own daily report and the one sent to them; the member's
+    // report, sent to the manager, is not counted.
+    expect(first.total).toBe(2);
+    expect(first.items.map((item) => item.periodStart)).toEqual(["2024-02-28"]);
+    expect(second.total).toBe(2);
     expect(second.items.map((item) => item.periodStart)).toEqual([
       "2024-02-27",
     ]);
@@ -579,7 +595,15 @@ describe("EVE-167 report verification", () => {
         })
       ).status,
     ).toBe(403);
-    const requested = await as(reviewer, "post", `${path}/reviews`).send({
+    // Sent to the manager, it is not Super Admin's to review.
+    expect(
+      (
+        await as(reviewer, "post", `${path}/reviews`).send({
+          outcome: "REVIEWED",
+        })
+      ).status,
+    ).toBe(403);
+    const requested = await as(manager, "post", `${path}/reviews`).send({
       outcome: "CHANGES_REQUESTED",
       note: "Clarify weather",
     });
@@ -602,7 +626,7 @@ describe("EVE-167 report verification", () => {
     expect(firstReview).toMatchObject({
       outcome: "CHANGES_REQUESTED",
       note: "Clarify weather",
-      reviewerId: reviewer.id,
+      reviewerId: manager.id,
     });
     expect(firstReview?.id).toBeTruthy();
     expect(Date.parse(firstReview?.reviewedAt ?? "")).not.toBeNaN();
@@ -613,7 +637,7 @@ describe("EVE-167 report verification", () => {
         })
       ).status,
     ).toBe(200);
-    const final = await as(reviewer, "post", `${path}/reviews`).send({
+    const final = await as(manager, "post", `${path}/reviews`).send({
       outcome: "REVIEWED",
       note: "Accepted",
     });
@@ -623,7 +647,7 @@ describe("EVE-167 report verification", () => {
     ).toEqual(["CHANGES_REQUESTED", "REVIEWED"]);
     expect(
       (
-        await as(reviewer, "post", `${path}/reviews`).send({
+        await as(manager, "post", `${path}/reviews`).send({
           outcome: "REVIEWED",
         })
       ).status,
@@ -637,7 +661,7 @@ describe("EVE-167 report verification", () => {
     });
     expect(persisted).toMatchObject({
       status: "REVIEWED",
-      reviewerId: reviewer.id,
+      reviewerId: manager.id,
     });
     expect(persisted.submittedAt).not.toBeNull();
     expect(persisted.reviewedAt).not.toBeNull();
@@ -660,7 +684,9 @@ describe("EVE-167 report verification", () => {
 
   it("guards workspace links, export scope, and stale draft updates", async () => {
     const first = await prisma.workspace.create({ data: { kind: "EVENT" } });
-    const second = await prisma.workspace.create({ data: { kind: "PROJECT" } });
+    // Both EVENT: the author is an Admin (Super Admin writes no reports),
+    // and Admin reads event workspaces, not project ones.
+    const second = await prisma.workspace.create({ data: { kind: "EVENT" } });
     const created = await as(admin, "post", api).send({
       type: "DAILY",
       title: "Linked fixture",
@@ -786,7 +812,7 @@ describe("EVE-167 report verification", () => {
         {} as never,
       );
       const small = await reports.list({
-        visibility: { organization: true },
+        visibility: { viewerId: member.id, organization: true },
         page: 1,
         pageSize: 1,
       });
@@ -797,7 +823,7 @@ describe("EVE-167 report verification", () => {
       expect(smallQueries).toBeLessThanOrEqual(9);
       statements.length = 0;
       const larger = await reports.list({
-        visibility: { organization: true },
+        visibility: { viewerId: member.id, organization: true },
         page: 1,
         pageSize: 25,
       });
