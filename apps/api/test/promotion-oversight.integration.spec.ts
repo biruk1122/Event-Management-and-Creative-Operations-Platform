@@ -665,8 +665,10 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
       expect(body<ReportBody>(submitted).reportToId).toBe(marketingManager.id);
 
       expect((await as(marketingManager, "get", path)).status).toBe(200);
-      expect((await as(superAdmin, "get", path)).status).toBe(200);
-      expect((await as(admin, "get", path)).status).toBe(200);
+      // Reports follow the chain: sent to the Marketing Manager, the report
+      // is neither Super Admin's nor an Admin's to read.
+      expect((await as(superAdmin, "get", path)).status).toBe(403);
+      expect((await as(admin, "get", path)).status).toBe(403);
       // The author never reviews their own report.
       expect(
         (
@@ -692,7 +694,7 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
       expect(body<ReportBody>(reviewed).status).toBe("CHANGES_REQUESTED");
     });
 
-    it("lets the Marketing Manager read, but not review, a Promotion member's report", async () => {
+    it("keeps a Promotion member's report to its recipient, away from the Marketing Manager", async () => {
       const path = await dailyReport(promotionMember, "2026-11-03");
       const submitted = await as(
         promotionMember,
@@ -700,7 +702,8 @@ describe("Promotion oversight by Marketing (EVE-229)", () => {
         `${path}/submit`,
       ).send({ reportToId: promotionManager.id });
       expect(body<ReportBody>(submitted).reportToId).toBe(promotionManager.id);
-      expect((await as(marketingManager, "get", path)).status).toBe(200);
+      // Oversight no longer reads reports that were not sent to them.
+      expect((await as(marketingManager, "get", path)).status).toBe(403);
       expect(
         (
           await as(marketingManager, "post", `${path}/reviews`).send({

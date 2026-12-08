@@ -32,6 +32,7 @@ export interface SummaryRow {
   status: ReportStatus;
   type: ReportType;
   departmentId: string | null;
+  reportToId: string | null;
 }
 
 /** Latest submission, or creation for a never-submitted draft. */
@@ -203,7 +204,12 @@ type Submitted = SummaryRow & { submittedAt: Date };
 const submittedOnly = (rows: readonly SummaryRow[]) =>
   rows.filter((row): row is Submitted => row.submittedAt !== null);
 
-function stats(rows: readonly SummaryRow[]) {
+/** Which awaiting reports count toward "Awaiting review" for the caller. */
+export type AwaitingFilter = (row: SummaryRow) => boolean;
+
+const everyAwaiting: AwaitingFilter = () => true;
+
+function stats(rows: readonly SummaryRow[], counts: AwaitingFilter) {
   const submitted = submittedOnly(rows);
   const onTime = submitted.filter(isOnTime).length;
   return {
@@ -215,14 +221,20 @@ function stats(rows: readonly SummaryRow[]) {
         .map(reviewHours)
         .filter((value): value is number => value !== null),
     ),
-    awaiting: rows.filter((row) => AWAITING.includes(row.status)).length,
+    awaiting: rows.filter((row) => AWAITING.includes(row.status) && counts(row))
+      .length,
   };
 }
 
-/** Build the summary from the caller's visible rows for both ranges. */
+/**
+ * Build the summary from the caller's visible rows for both ranges.
+ * `awaitingFor` narrows "Awaiting review" (KPI, buckets and pipeline) to the
+ * reports the caller must decide; by default every awaiting row counts.
+ */
 export function buildReportsSummary(
   window: SummaryWindow,
   rows: readonly SummaryRow[],
+  awaitingFor: AwaitingFilter = everyAwaiting,
 ): ReportsSummary {
   const between = (from: Date, to: Date) => (row: SummaryRow) => {
     const at = activityAt(row);
@@ -230,11 +242,14 @@ export function buildReportsSummary(
   };
   const current = rows.filter(between(window.start, window.endExclusive));
   const previous = rows.filter(between(window.previousStart, window.start));
-  const now = stats(current);
-  const before = stats(previous);
+  const now = stats(current, awaitingFor);
+  const before = stats(previous, awaitingFor);
 
   const buckets = window.buckets.map((bucket) => {
-    const inBucket = stats(current.filter(between(bucket.start, bucket.end)));
+    const inBucket = stats(
+      current.filter(between(bucket.start, bucket.end)),
+      awaitingFor,
+    );
     return {
       start: bucket.start.toISOString(),
       end: bucket.end.toISOString(),

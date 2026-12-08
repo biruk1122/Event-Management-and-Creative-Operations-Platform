@@ -546,9 +546,9 @@ describe("promotion workspace summaries and completion reports (EVE-234)", () =>
       const project = await prisma.workspace.create({
         data: { kind: "PROJECT" },
       });
-      const notCampaign = await draft(superAdmin, {
+      // Super Admin no longer writes reports; the manager tries instead.
+      const notCampaign = await draft(promotionManager, {
         workspaceIds: [project.id],
-        departmentId: promotionId,
       });
       expect(notCampaign.response.status).toBe(400);
       expect(body<ProblemBody>(notCampaign.response).code).toBe(

@@ -632,6 +632,56 @@ describe("ReportsWorkspace", () => {
     );
   });
 
+  it("narrows the Awaiting stage to reports sent to a reviewer, and clears it again", async () => {
+    const user = userEvent.setup();
+    const onFiltersChange = vi.fn();
+    const props = {
+      ...base,
+      summary,
+      canReviewAny: true,
+      awaitingIsMine: true,
+      onFiltersChange,
+    } satisfies ReportsWorkspaceProps;
+    const { rerender } = render(<ReportsWorkspace {...props} />);
+    await user.click(screen.getByRole("button", { name: "Review 1 now" }));
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        statuses: ["SUBMITTED", "UNDER_REVIEW"],
+        toMe: true,
+      }),
+    );
+
+    rerender(
+      <ReportsWorkspace
+        {...props}
+        filters={{
+          type: null,
+          periodFrom: "",
+          periodTo: "",
+          status: null,
+          statuses: ["SUBMITTED", "UNDER_REVIEW"],
+          toMe: true,
+        }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /^Awaiting review/ }));
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ statuses: null, toMe: false }),
+    );
+  });
+
+  it("hides the department panel from Super Admin", () => {
+    render(<ReportsWorkspace {...base} summary={summary} isSuperAdmin />);
+    expect(
+      screen.queryByRole("region", {
+        name: "On-time submission by department",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Awaiting review/ }),
+    ).toBeVisible();
+  });
+
   it("shows the KPIs and department rates without inventing targets", () => {
     render(<ReportsWorkspace {...base} summary={summary} />);
     const departments = screen.getByRole("region", {

@@ -76,6 +76,7 @@ describe("buildReportsSummary", () => {
     status: "DRAFT",
     type: "DAILY",
     departmentId: null,
+    reportToId: null,
     ...overrides,
   });
   const rows: SummaryRow[] = [
@@ -93,6 +94,7 @@ describe("buildReportsSummary", () => {
       periodEnd: date("2026-11-30"),
       status: "SUBMITTED",
       departmentId: "m",
+      reportToId: "me",
     }),
     // On time, returned an hour later, no department: totals only.
     row({
@@ -157,6 +159,29 @@ describe("buildReportsSummary", () => {
     expect(summary.byDepartment).toEqual([
       { departmentId: "m", submitted: 2, onTime: 1, onTimeRate: 50 },
     ]);
+  });
+
+  it("counts only the awaiting reports the filter keeps", () => {
+    const mine = buildReportsSummary(
+      window,
+      [
+        ...rows,
+        // Awaiting someone else's decision: shown elsewhere, not counted.
+        row({
+          submittedAt: at("2026-12-04T08:00:00.000Z"),
+          periodEnd: date("2026-12-04"),
+          status: "UNDER_REVIEW",
+          reportToId: "someone-else",
+        }),
+      ],
+      (candidate) => candidate.reportToId === "me",
+    );
+    expect(mine.awaitingReview).toEqual({ current: 1, previous: 0 });
+    expect(mine.pipeline.awaitingReview).toBe(1);
+    expect(mine.buckets[1]!.awaitingReview).toBe(1);
+    expect(mine.buckets[3]!.awaitingReview).toBe(0);
+    // Everything else still covers every visible report.
+    expect(mine.submitted).toEqual({ current: 4, previous: 2 });
   });
 
   it("returns empty, null-rated results when nothing matches", () => {

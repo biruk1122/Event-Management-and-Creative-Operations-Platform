@@ -63,20 +63,17 @@ const include = {
 export type ReportRecord = Prisma.ReportGetPayload<{ include: typeof include }>;
 
 export interface ReportVisibility {
-  /** The reader. A draft is visible to its author alone, whatever the
-   * reader's scope: it reaches a reviewer only once submitted. */
+  /**
+   * The reader. Reports follow the reporting chain: a reader sees the reports
+   * they wrote and the submitted reports sent to them (or that they decided),
+   * whatever their grant scope. See `readableWhere`.
+   */
   viewerId: string;
+  /** Grant scope of the checked permission; used by creation and
+   * attachment checks, not by reading. */
   organization: boolean;
   departmentId?: string;
-  /** Departments the caller oversees read-only (EVE-229). */
-  overseenDepartmentIds?: string[];
   selfUserId?: string;
-  /**
-   * Set for an Admin reading at organization scope. An Admin reads every
-   * report except one authored by, or addressed to, another Admin or a Super
-   * Admin, so a report routed to one Admin is not exposed to the others.
-   */
-  adminUserId?: string;
 }
 
 export interface ListReportsInput {
@@ -113,64 +110,29 @@ export interface ReportWrite {
   sourceReportIds?: string[];
 }
 
-/** Reports an Admin may not read: another reviewer's reporting line. */
-function hiddenFromAdminWhere(adminId: string): Prisma.ReportWhereInput {
+/**
+ * Who reads a report: its author, always (drafts included), and once it is
+ * submitted, the person it was sent to and anyone who decided it. A Super
+ * Admin therefore sees what Admins send them, an Admin what Managers and
+ * Members send them, a Manager what Members send them, a Member their own.
+ * Every read (list, summary, detail, review, files, export) goes through it.
+ */
+export function readableWhere(viewerId: string): Prisma.ReportWhereInput {
   return {
-    NOT: {
-      AND: [
-        { authorId: { not: adminId } },
-        { OR: [{ reportToId: null }, { reportToId: { not: adminId } }] },
-        {
-          OR: [
-            {
-              reportTo: {
-                roleAssignment: {
-                  role: {
-                    isSystem: true,
-                    name: { in: ["Admin", "Super Admin"] },
-                  },
-                },
-              },
-            },
-            {
-              author: {
-                roleAssignment: { role: { isSystem: true, name: "Admin" } },
-              },
-            },
-          ],
-        },
-      ],
-    },
+    OR: [
+      { authorId: viewerId },
+      {
+        status: { not: "DRAFT" },
+        OR: [{ reportToId: viewerId }, { reviewerId: viewerId }],
+      },
+    ],
   };
 }
 
-/** Another person's draft is never readable: see `ReportVisibility`. */
-function draftsOwnWhere(viewerId: string): Prisma.ReportWhereInput {
-  return { OR: [{ status: { not: "DRAFT" } }, { authorId: viewerId }] };
-}
-
-function scopeWhere(visibility: ReportVisibility): Prisma.ReportWhereInput {
-  if (visibility.organization)
-    return visibility.adminUserId
-      ? hiddenFromAdminWhere(visibility.adminUserId)
-      : {};
-  const or: Prisma.ReportWhereInput[] = [];
-  if (visibility.departmentId)
-    or.push({ departmentId: visibility.departmentId });
-  if (visibility.overseenDepartmentIds?.length)
-    or.push({ departmentId: { in: visibility.overseenDepartmentIds } });
-  if (visibility.selfUserId) or.push({ authorId: visibility.selfUserId });
-  return { OR: or };
-}
-
-/** Every report read (list, summary, detail, review, files, export) goes
- * through this, so the scope and the draft rule hold everywhere. */
 function visibilityWhere(
   visibility: ReportVisibility,
 ): Prisma.ReportWhereInput {
-  return {
-    AND: [scopeWhere(visibility), draftsOwnWhere(visibility.viewerId)],
-  };
+  return readableWhere(visibility.viewerId);
 }
 
 /**
@@ -320,11 +282,23 @@ export class ReportsRepository {
         status: true,
         type: true,
         departmentId: true,
+        reportToId: true,
       },
     });
   }
 
-  /** Department names for the summary: every department, or the given ids. */
+  /** Departments of the reports the caller may read. */
+  async readableDepartmentIds(visibility: ReportVisibility): Promise<string[]> {
+    const rows = await this.db.report.findMany({
+      where: {
+        AND: [visibilityWhere(visibility), { departmentId: { not: null } }],
+      },
+      select: { departmentId: true },
+      distinct: ["departmentId"],
+    });
+    return rows.flatMap((row) => (row.departmentId ? [row.departmentId] : []));
+  }
+
   async departmentNames(
     ids: readonly string[] | "all",
   ): Promise<{ id: string; name: string }[]> {

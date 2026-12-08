@@ -107,6 +107,11 @@ export interface ReportsWorkspaceProps {
   allDepartmentsLabel?: string;
   /** May act on reports awaiting review ("Review N now"). */
   canReviewAny?: boolean;
+  /**
+   * "Awaiting review" counts only reports sent to the viewer (Admin, Manager,
+   * Super Admin), so the pipeline's Awaiting stage also narrows to them.
+   */
+  awaitingIsMine?: boolean;
   /** Rendered inside another workspace's tab: no page heading level 1. */
   embedded?: boolean;
   onRetry?: () => void;
@@ -572,6 +577,7 @@ export function ReportsWorkspace({
   canCreate = false,
   canReview = false,
   canReviewAny = false,
+  awaitingIsMine = false,
   isSuperAdmin = false,
   recipients = [],
   recipientsLoading = false,
@@ -732,18 +738,28 @@ export function ReportsWorkspace({
               onSelect={(type) => change({ type })}
             />
           </div>
-          <div className={pageStyles.grid2}>
-            <Departments summary={summary} />
+          {/* Super Admin only receives Admins' reports: no department panel. */}
+          <div className={isSuperAdmin ? undefined : pageStyles.grid2}>
+            {isSuperAdmin ? null : <Departments summary={summary} />}
             <Pipeline
               summary={summary}
               selected={stageOf(filters.statuses)}
               canReview={canReviewAny}
-              onSelect={(stage) =>
+              onSelect={(stage) => {
+                const awaitingMine = awaitingIsMine && stage === "AWAITING";
+                const leavingAwaiting =
+                  stageOf(filters.statuses) === "AWAITING" && !awaitingMine;
                 change({
                   statuses: stage ? STAGE_STATUSES[stage] : null,
                   status: null,
-                })
-              }
+                  // The table lists exactly what the tile counts.
+                  ...(awaitingMine
+                    ? { toMe: true }
+                    : leavingAwaiting && awaitingIsMine
+                      ? { toMe: false }
+                      : {}),
+                });
+              }}
             />
           </div>
         </>

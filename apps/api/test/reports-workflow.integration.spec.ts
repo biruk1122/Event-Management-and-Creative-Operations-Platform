@@ -262,6 +262,12 @@ describe("report review workflow", () => {
     expect((await summary(admin)).pipeline.awaitingReview).toBe(1);
     expect(await read(otherAdmin, memberReport)).toBe(403);
     expect(await listed(otherAdmin)).not.toContain(memberReport);
+    // Reports follow the chain: sent to an Admin, it is neither the
+    // member's manager's nor Super Admin's.
+    for (const viewer of [manager, superAdmin]) {
+      expect(await read(viewer, memberReport)).toBe(403);
+      expect(await listed(viewer)).not.toContain(memberReport);
+    }
     // Only the addressed reviewer (or Super Admin) decides.
     expect(
       (
@@ -288,6 +294,7 @@ describe("report review workflow", () => {
     );
     await submit(manager, managerReport, admin.id);
     expect(await read(admin, managerReport)).toBe(200);
+    expect(await read(superAdmin, managerReport)).toBe(403);
     expect((await listed(admin, `${RANGE}&toMe=true`)).sort()).toEqual(
       [memberReport, managerReport].sort(),
     );
@@ -309,6 +316,37 @@ describe("report review workflow", () => {
     expect(await listed(superAdmin, `${RANGE}&toMe=true`)).toEqual([
       adminReport,
     ]);
+    // Super Admin's whole page is what Admins sent them: one report.
+    expect(await listed(superAdmin)).toEqual([adminReport]);
+    expect((await summary(superAdmin)).submitted.current).toBe(1);
+    // Admin: their own report plus the two sent to them.
+    expect((await summary(admin)).submitted.current).toBe(3);
+    // Manager: their own report only (the member's went to an Admin).
+    expect((await summary(manager)).submitted.current).toBe(1);
+    // "Awaiting review" counts what waits for the viewer's own decision: the
+    // Admin's own pending report is listed but is Super Admin's to decide.
+    const awaiting = async (viewer: Principal) => {
+      const result = await summary(viewer);
+      return [result.awaitingReview.current, result.pipeline.awaitingReview];
+    };
+    expect(await awaiting(superAdmin)).toEqual([1, 1]);
+    expect(await awaiting(admin)).toEqual([2, 2]);
+    expect(await awaiting(manager)).toEqual([0, 0]);
+    // A Member reviews nothing: their own pending report still counts.
+    expect(await awaiting(member)).toEqual([1, 1]);
+
+    // Super Admin receives reports and never writes one.
+    const superAdminDraft = await as(
+      superAdmin,
+      "post",
+      "/api/v1/reports",
+    ).send({
+      type: "DAILY",
+      title: "Super Admin daily",
+      periodStart: "2025-03-10",
+      periodEnd: "2025-03-10",
+    });
+    expect(superAdminDraft.status).toBe(403);
 
     // 5. Super Admin still sees no one's draft.
     const laterDraft = await draft(
@@ -356,6 +394,26 @@ describe("report review workflow", () => {
         where: { action: "report.submitted", resourceId: memberReport },
       }),
     ).toBe(2);
+
+    // An Admin consolidates only the reviewed manager reports sent to them.
+    const approved = await as(
+      admin,
+      "post",
+      `/api/v1/reports/${managerReport}/reviews`,
+    ).send({ outcome: "REVIEWED" });
+    expect(body<ReportBody>(approved).status).toBe("REVIEWED");
+    const consolidate = (author: Principal, day: string) =>
+      as(author, "post", "/api/v1/reports").send({
+        type: "DAILY",
+        title: `Consolidated ${day}`,
+        periodStart: day,
+        periodEnd: day,
+        sourceReportIds: [managerReport],
+      });
+    const foreign = await consolidate(otherAdmin, "2025-03-12");
+    expect(foreign.status).toBe(400);
+    expect(body<{ code: string }>(foreign).code).toBe("REPORT_SOURCE_INVALID");
+    expect((await consolidate(admin, "2025-03-12")).status).toBe(201);
 
     // 8. Counts follow the same rules: the manager's open draft is counted
     // for the manager only.

@@ -59,9 +59,7 @@ async function csrfToken(page: Page): Promise<string> {
 async function createReportUser(
   admin: Page,
   roleName:
-    | "Department Manager"
-    | "Department Member"
-    | "Super Admin" = "Department Member",
+    "Department Manager" | "Department Member" | "Admin" = "Department Member",
   departmentId?: string,
 ) {
   const suffix = randomUUID().slice(0, 8);
@@ -152,7 +150,7 @@ test.describe("Reporting — end to end", () => {
     expect(assignment.ok()).toBe(true);
     // A Department Member's report is submitted to their department's
     // manager, so the department needs one before the member can submit.
-    const { id: managerId } = await createReportUser(
+    const { id: managerId, user: managerUser } = await createReportUser(
       admin,
       "Department Manager",
       departmentId,
@@ -164,13 +162,13 @@ test.describe("Reporting — end to end", () => {
     expect(managerAssigned.ok()).toBe(true);
     const employeeContext = await browser.newContext();
     const employee = await employeeContext.newPage();
-    const management = await browser.newContext({
-      storageState: authStatePath("manager"),
-      acceptDownloads: true,
-    });
+    // The manager who receives the member's report reviews it: a report is
+    // read by its author and the person it is sent to.
+    const management = await browser.newContext({ acceptDownloads: true });
     const manager = await management.newPage();
     try {
       await signInThroughUi(employee, user);
+      await signInThroughUi(manager, managerUser);
       await employee.goto("/reports");
       await expect(
         employee.getByRole("heading", { name: "All reports" }),
@@ -608,7 +606,8 @@ test.describe("Reporting — end to end", () => {
     browser,
   }) => {
     test.setTimeout(90_000);
-    const author = await createReportUser(admin, "Super Admin");
+    // An Admin: Super Admin receives reports and never writes one.
+    const author = await createReportUser(admin, "Admin");
     const context = await browser.newContext();
     const page = await context.newPage();
     try {
@@ -702,7 +701,6 @@ test.describe("Reporting — end to end", () => {
       await page.getByRole("button", { name: "Refresh reports" }).click();
       const filters = page.getByRole("region", { name: "Report filters" });
       await filters.getByLabel("Type").selectOption("DAILY");
-      await filters.getByLabel("Author").selectOption(author.id);
       // The list shows every readable report; the title search keeps out
       // the linked report above.
       await filters.getByLabel("Search titles").fill("E2E page");

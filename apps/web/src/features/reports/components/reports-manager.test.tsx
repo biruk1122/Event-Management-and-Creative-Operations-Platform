@@ -468,6 +468,38 @@ describe("ReportsManager", () => {
     }
   });
 
+  it("labels each role's view and keeps Super Admin from writing reports", async () => {
+    const grants = ["report.read", "report.create"].map((permissionKey) => ({
+      permissionKey,
+      scope: "ORGANIZATION",
+    }));
+    const cases = [
+      ["SUPER_ADMIN", "Sent to you", false],
+      ["ADMIN", "Your reports and reports sent to you", true],
+      ["DEPARTMENT_MANAGER", "Your reports and reports sent to you", true],
+      ["DEPARTMENT_MEMBER", "Your reports", true],
+    ] as const;
+    for (const [role, label, canWrite] of cases) {
+      const { unmount } = render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ReportsManager
+            access={{ userId: "author-1", role, grants } as CurrentAccess}
+          />
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText(label)).toBeVisible();
+      await screen.findByText("1 report");
+      expect(
+        screen.queryByRole("button", { name: "New report" }) !== null,
+      ).toBe(canWrite);
+      unmount();
+    }
+  });
+
   it("keeps the report list available if optional directory enrichment fails", async () => {
     get.mockImplementation(async (path: string, options?: GetOptions) => {
       if (path === "/api/v1/reports")

@@ -48,15 +48,6 @@ function initialState(): { range: DashboardRange; filters: ReportFilters } {
   };
 }
 
-function scopeOf(access: CurrentAccess) {
-  const scopes = access.grants
-    .filter((grant) => grant.permissionKey === "report.read")
-    .map((grant) => grant.scope);
-  if (scopes.includes("ORGANIZATION")) return "ORGANIZATION" as const;
-  if (scopes.includes("DEPARTMENT")) return "DEPARTMENT" as const;
-  return "SELF" as const;
-}
-
 type Notice = { kind: "success" | "error"; message: string };
 
 function messageOf(error: unknown): string {
@@ -252,7 +243,6 @@ export function ReportsManager({
       ]),
     [departmentsQuery.data, summaryQuery.data],
   );
-  const scope = scopeOf(access);
   const departmentOptions = summaryQuery.data?.departments ?? [];
 
   const authError =
@@ -459,23 +449,22 @@ export function ReportsManager({
       }
       range={range}
       departmentOptions={departmentOptions}
+      // Everyone sees their own reports and the ones sent to them; a
+      // Member receives none, and Super Admin writes none.
       scopeLabel={
-        scope === "ORGANIZATION"
-          ? "All departments"
-          : scope === "DEPARTMENT"
-            ? access.department
-              ? `${access.department.name} department`
-              : "Your department"
+        access.role === "SUPER_ADMIN"
+          ? "Sent to you"
+          : access.role === "ADMIN" || access.role === "DEPARTMENT_MANAGER"
+            ? "Your reports and reports sent to you"
             : "Your reports"
       }
-      allDepartmentsLabel={
-        scope === "ORGANIZATION"
-          ? "All departments"
-          : departmentOptions.length > 1
-            ? "All my departments"
-            : "All my reports"
-      }
+      allDepartmentsLabel="All departments"
       canReviewAny={abilities.canReview}
+      awaitingIsMine={
+        access.role === "SUPER_ADMIN" ||
+        access.role === "ADMIN" ||
+        access.role === "DEPARTMENT_MANAGER"
+      }
       embedded={embedded}
       onRetrySummary={() => void summaryQuery.refetch()}
       onRangeChange={(next) => {

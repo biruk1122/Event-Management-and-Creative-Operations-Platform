@@ -162,7 +162,7 @@ describe("report API", () => {
       "Department Manager",
       department.id,
     );
-    admin = await principal("admin@reports.test", "Super Admin");
+    admin = await principal("admin@reports.test", "Admin");
     reviewer = await principal("reviewer@reports.test", "Super Admin");
     member = await principal(
       "member@reports.test",
@@ -290,7 +290,9 @@ describe("report API", () => {
         })
       ).status,
     ).toBe(403);
-    const reviewed = await as(reviewer, "post", `${path}/reviews`).send({
+    // Sent to the manager, it is not Super Admin's to read or review.
+    expect((await as(reviewer, "get", path)).status).toBe(403);
+    const reviewed = await as(manager, "post", `${path}/reviews`).send({
       outcome: "CHANGES_REQUESTED",
       note: "More detail",
     });
@@ -328,7 +330,7 @@ describe("report API", () => {
     expect((await as(manager, "get", path)).status).toBe(200);
     expect(
       body<ReportBody>(
-        await as(reviewer, "post", `${path}/reviews`).send({
+        await as(manager, "post", `${path}/reviews`).send({
           outcome: "REVIEWED",
         }),
       ).status,
@@ -574,11 +576,11 @@ describe("report API", () => {
     ).toBe(200);
 
     expect((await as(member, "post", `${path}/start-review`)).status).toBe(403);
-    const started = await as(reviewer, "post", `${path}/start-review`);
+    const started = await as(manager, "post", `${path}/start-review`);
     expect(started.status).toBe(200);
     expect(body<ReportBody>(started).status).toBe("UNDER_REVIEW");
 
-    const decided = await as(reviewer, "post", `${path}/reviews`).send({
+    const decided = await as(manager, "post", `${path}/reviews`).send({
       outcome: "REVIEWED",
     });
     expect(body<ReportBody>(decided).status).toBe("REVIEWED");
@@ -631,10 +633,11 @@ describe("report API", () => {
     // EAT day), late (a day after the period), and a draft created in range.
     const seed = (
       authorId: string,
-      dept: string,
+      dept: string | null,
       day: string,
       submittedAt: string | null,
       status: "DRAFT" | "SUBMITTED" | "REVIEWED",
+      reportToId: string | null = null,
     ) =>
       prisma.report.create({
         data: {
@@ -645,6 +648,7 @@ describe("report API", () => {
           periodStart: new Date(`${day}T00:00:00.000Z`),
           periodEnd: new Date(`${day}T00:00:00.000Z`),
           status,
+          reportToId,
           submittedAt: submittedAt ? new Date(submittedAt) : null,
           // Drafts are dated by creation; give them a mid-2025 one too.
           createdAt: new Date(`${day}T06:00:00.000Z`),
@@ -662,6 +666,7 @@ describe("report API", () => {
       "2025-06-02",
       "2025-06-02T08:00:00.000Z",
       "REVIEWED",
+      manager.id,
     );
     await seed(
       member.id,
@@ -669,6 +674,7 @@ describe("report API", () => {
       "2025-06-03",
       "2025-06-05T08:00:00.000Z",
       "SUBMITTED",
+      manager.id,
     );
     await seed(member.id, departmentId, "2025-06-04", null, "DRAFT");
     await seed(
@@ -677,6 +683,15 @@ describe("report API", () => {
       "2025-06-02",
       "2025-06-02T08:00:00.000Z",
       "SUBMITTED",
+    );
+    // An Admin's report, sent up to Super Admin.
+    await seed(
+      admin.id,
+      null,
+      "2025-06-02",
+      "2025-06-02T08:00:00.000Z",
+      "SUBMITTED",
+      reviewer.id,
     );
 
     const path = "/api/v1/reports/summary?from=2025-06-01&to=2025-06-07";
@@ -693,12 +708,18 @@ describe("report API", () => {
       buckets: unknown[];
     };
 
-    const superAdmin = body<Summary>(await as(admin, "get", path));
-    expect(superAdmin.submitted.current).toBe(3);
+    // Super Admin counts only what was sent to them: the Admin's report,
+    // not the Members' reports sent to the manager or nobody.
+    const superAdmin = body<Summary>(await as(reviewer, "get", path));
+    expect(superAdmin.submitted.current).toBe(1);
+    expect(superAdmin.pipeline.awaitingReview).toBe(1);
     expect(superAdmin.buckets).toHaveLength(7);
-    expect(superAdmin.departments.map((d) => d.id)).toEqual(
-      expect.arrayContaining([departmentId, outsiderDepartmentId]),
-    );
+    expect(superAdmin.departments).toEqual([]);
+    // The Admin counts their own report, and nothing they were not sent; it
+    // waits for Super Admin's decision, not theirs.
+    const adminSummary = body<Summary>(await as(admin, "get", path));
+    expect(adminSummary.submitted.current).toBe(1);
+    expect(adminSummary.pipeline.awaitingReview).toBe(0);
 
     const managed = await as(manager, "get", path);
     expect(managed.status).toBe(200);
