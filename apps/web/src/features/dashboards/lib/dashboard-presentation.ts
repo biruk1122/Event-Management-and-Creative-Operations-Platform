@@ -98,23 +98,8 @@ export const managementCards: Definition[] = [
     org,
     "/tasks",
   ),
-  card("overdueTasks", "Overdue tasks", "Overview", "task.read", org, "/tasks"),
-  card(
-    "activeEmployees",
-    "Active employees",
-    "Overview",
-    "user.read",
-    org,
-    "/users",
-  ),
-  card(
-    "activeTalents",
-    "Active talents",
-    "Overview",
-    "talent.read",
-    org,
-    "/talent",
-  ),
+  // The approved dashboard design has no overdue-task, employee or talent
+  // totals; the API still serves those keys for other consumers.
   card(
     "todayEvents",
     "Today's events",
@@ -256,9 +241,13 @@ export function hasGrant(
     (grant) => grant.permissionKey === key && scopes.includes(grant.scope),
   );
 }
+/** EOM-01: a Department Manager holds `dashboard.management.read` at
+ * DEPARTMENT scope (mirrors the API's `requireAudience`); every card's own
+ * source scope below still bounds what they see. */
+const managementEntry = ["ORGANIZATION", "MANAGEMENT", "DEPARTMENT"];
 export function canEnter(access: DashboardAccess, audience: Audience) {
   return audience === "management"
-    ? hasGrant(access, "dashboard.management.read", analytics)
+    ? hasGrant(access, "dashboard.management.read", managementEntry)
     : hasGrant(access, "dashboard.read", ["SELF"]);
 }
 export function visibleCards(access: DashboardAccess, audience: Audience) {

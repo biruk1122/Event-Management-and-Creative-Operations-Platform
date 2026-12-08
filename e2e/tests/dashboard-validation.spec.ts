@@ -135,11 +135,12 @@ test.describe("DSH-06 management validation", () => {
       activeCampaigns: "Active campaigns",
       pendingTasks: "Pending tasks",
       completedTasks: "Completed tasks",
-      activeEmployees: "Active employees",
-      activeTalents: "Active talents",
     };
     for (const [key, value] of Object.entries(facts!)) {
       expect(data.cards[key]!.data).toEqual({ count: value });
+      // The approved dashboard design shows no employee or talent totals;
+      // those stay API-only and are checked above.
+      if (!labels[key]) continue;
       await expect(
         cardByTitle(page, labels[key]!).getByText(String(value), {
           exact: true,
@@ -198,11 +199,11 @@ test.describe("DSH-06 management validation", () => {
     // Task completion rate itself moved to the Analytics page's pinned
     // panel (see analytics-validation.spec.ts) and is no longer a dashboard
     // card; only its still-present sibling is checked here.
+    const promotion = cardByTitle(page, "Promotion performance");
     await expect(
-      cardByTitle(page, "Promotion performance").getByRole("rowheader", {
-        name: "radio promotion",
-      }),
+      promotion.getByText("Radio promotion · completed / planned"),
     ).toBeVisible();
+    await expect(promotion.getByText("1 / 2", { exact: true })).toBeVisible();
     const extended = await read(page, "management", {
       ...analyticsPeriod,
       toExclusive: "2001-10-02",
@@ -226,7 +227,7 @@ test.describe("DSH-06 management validation", () => {
       selection({ from: "2000-01-01", toExclusive: "2000-02-01" }),
     );
     await expect(
-      page.getByText("Choose a promotion campaign above to see results."),
+      page.getByText("Choose a promotion campaign in Filters to see results."),
     ).toBeVisible();
     await expectNoWcag22AaViolations(page, "dashboard empty analytics");
   });
@@ -247,8 +248,9 @@ test.describe("DSH-06 management validation", () => {
     });
     await refresh.focus();
     await page.keyboard.press("Enter");
+    await expect(card.getByText("Stale", { exact: true })).toBeVisible();
     await expect(
-      card.getByText(/Stale: last successful results/),
+      page.getByText(/^Stale: last successful results/),
     ).toBeVisible();
     expect(await card.locator(".tabular-nums").first().innerText()).toBe(shown);
     await expect(refresh).toBeFocused();
@@ -257,7 +259,7 @@ test.describe("DSH-06 management validation", () => {
     await expect(
       page.getByText("Dashboard refreshed from authoritative data."),
     ).toBeVisible();
-    await expect(card.getByText(/Stale:/)).toHaveCount(0);
+    await expect(card.getByText("Stale", { exact: true })).toHaveCount(0);
     await expectNoWcag22AaViolations(page, "dashboard recovered");
   });
   test("invalid URL does not fetch; API rejects identity and oversized bounds", async ({
@@ -323,9 +325,7 @@ test.describe("DSH-06 management validation", () => {
       expect(data.partial).toBe(true);
       expect(data.cards.pendingTasks!.state).toBe("unavailable");
       expect(data.cards.totalEvents!.state).toBe("ready");
-      await expect(
-        card.getByText("This card is unavailable. Other cards remain usable."),
-      ).toBeVisible();
+      await expect(card.getByText(/^Unavailable · Ref /)).toBeVisible();
       await expect(cardByTitle(page, "Total events")).toBeVisible();
       await expect(
         page.getByText("Dashboard refreshed with partial source failures."),
@@ -350,11 +350,14 @@ test.describe("DSH-06 personal and access boundaries", () => {
     expect(first.cards.myUnreadMessages!.data).toMatchObject({
       items: expect.arrayContaining([{ conversationId, count: 1 }]),
     });
+    const total = (
+      first.cards.myUnreadMessages!.data as Schemas["DashboardUnread"]
+    ).totalConversations;
+    const across = (count: number) =>
+      `Across ${count} conversation${count === 1 ? "" : "s"} · self`;
     await page.goto(`/dashboard?day=${day}`);
     const card = cardByTitle(page, "My unread messages");
-    await expect(
-      card.getByText(`Conversation ${conversationId}`, { exact: true }),
-    ).toBeVisible();
+    await expect(card.getByText(across(total), { exact: true })).toBeVisible();
     await expect(
       page.getByText(`${prefix} secret body`, { exact: true }),
     ).toHaveCount(0);
@@ -374,8 +377,8 @@ test.describe("DSH-06 personal and access boundaries", () => {
         .getByRole("button", { name: "Refresh dashboard", exact: true })
         .click();
       await expect(
-        card.getByText(`Conversation ${conversationId}`, { exact: true }),
-      ).toHaveCount(0);
+        card.getByText(across(total - 1), { exact: true }),
+      ).toBeVisible();
       const after = await read(page, "employee", { cards: "myUnreadMessages" });
       expect(JSON.stringify(after)).not.toContain(conversationId);
     } finally {

@@ -5,7 +5,7 @@ import { authStatePath, signInThroughUi } from "../fixtures/auth.js";
 import { TEST_USERS } from "../fixtures/test-users.js";
 import { apiBaseUrl } from "../fixtures/environment.js";
 import { expectNoWcag22AaViolations } from "../fixtures/accessibility.js";
-import { cardByTitle } from "../fixtures/dashboard.js";
+import { cardByTitle, openDashboardFilters } from "../fixtures/dashboard.js";
 
 test.describe("dashboard authoritative integration", () => {
   test.use({ storageState: authStatePath("superAdmin") });
@@ -59,9 +59,10 @@ test.describe("dashboard authoritative integration", () => {
     await expect(
       card.getByText(String(count + 1), { exact: true }),
     ).toBeVisible();
+    await openDashboardFilters(page);
     await page.getByLabel("Items per list (1–10)").fill("10");
     await page.getByLabel("Cohort start (EAT)").fill("2026-09-01");
-    await page.getByLabel("Cohort end, excluded (EAT)").fill("2026-10-01");
+    await page.getByLabel("Cohort end, excl. (EAT)").fill("2026-10-01");
     await page.getByLabel("Monthly buckets (1–12)").fill("6");
     const filtered = page.waitForResponse(
       (response) =>
@@ -84,6 +85,7 @@ test.describe("dashboard authoritative integration", () => {
       ).toBe(true);
     }
     await page.reload();
+    await openDashboardFilters(page);
     await expect(page.getByLabel("Monthly buckets (1–12)")).toHaveValue("6");
   });
 });
@@ -108,6 +110,7 @@ test.describe("dashboard employee integration", () => {
     expect(created.status()).toBe(201);
     await page.goto("/dashboard");
     await expect(cardByTitle(page, "My To-Do").getByText(title)).toBeVisible();
+    await openDashboardFilters(page);
     await expect(page.getByLabel("Dashboard view")).toHaveValue("employee");
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const [width, height] of [

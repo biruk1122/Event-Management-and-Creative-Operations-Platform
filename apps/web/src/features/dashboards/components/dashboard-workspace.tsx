@@ -1,25 +1,11 @@
 "use client";
 
 import type { Route } from "next";
-import { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import {
-  BarChart3,
-  CalendarDays,
-  LayoutGrid,
-  Layers3,
-  LineChart,
-  ListChecks,
-  MessageSquare,
-  MessagesSquare,
-} from "lucide-react";
-import { BrandLogo } from "@/components/branding/brand-logo";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, RefreshCw, SlidersHorizontal } from "lucide-react";
+import type { components } from "@event-platform/api-client";
 import { destinations } from "@/components/shell/navigation";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   canEnter,
   visibleCards,
@@ -27,23 +13,55 @@ import {
   type DashboardAccess,
   type DashboardPanel,
 } from "../lib/dashboard-presentation";
-import { cardIcons } from "../lib/dashboard-presentation-icons";
-import { DashboardIconBadge } from "./dashboard-icon-badge";
-import { DashboardResults } from "./dashboard-results";
+import {
+  analyticsMeasures,
+  attentionTabs,
+  communicationRows,
+  departmentAreas,
+  employeeCommunicationRows,
+  employeeKpis,
+  financeRows,
+  managementKpis,
+  todayRows,
+} from "../lib/dashboard-layout";
 import { dashboardContext } from "../lib/dashboard-context";
-import styles from "./dashboard-workspace.module.css";
 import {
   dashboardFilterError,
   defaultDashboardFilters,
   type DashboardFilters,
 } from "../lib/dashboard-selection";
+import { AnalyticsMeasure } from "./dashboard-analytics";
+import { DashboardIntro } from "./dashboard-intro";
+import {
+  DashboardHeaderSlot,
+  KpiTile,
+  SectionHead,
+  SummaryRow,
+  TabbedListPanel,
+  cx,
+  hasData,
+  itemWhen,
+  listDetail,
+  listOf,
+  longDay,
+  refreshedAt,
+  valueOf,
+} from "./dashboard-parts";
+import styles from "./dashboard-workspace.module.css";
+
+type Schemas = components["schemas"];
 
 export interface DashboardWorkspaceProps {
   access: DashboardAccess | null;
   audience: Audience;
   accessStatus?: "ready" | "checking" | "error" | "signedOut";
+  /** The page has server-rendered the header; only portal its actions. */
+  headerInPage?: boolean;
+  /** A request-level failure shown under the controls. */
+  alert?: ReactNode;
   panels?: Record<string, DashboardPanel>;
   day?: string;
+  asOf?: string | undefined;
   filters?: DashboardFilters;
   initialDraft?: DashboardFilters;
   onDraftChange?: (filters: DashboardFilters) => void;
@@ -56,61 +74,18 @@ export interface DashboardWorkspaceProps {
   onApply?: (filters: DashboardFilters) => void;
   onCheckAccess?: () => void;
 }
-const tabIcons: Record<string, typeof LayoutGrid> = {
-  Overview: BarChart3,
-  Today: CalendarDays,
-  Communication: MessagesSquare,
-  Analytics: LineChart,
-};
 
-/** Pill-shaped section tab; `active` fills it with the brand colour. */
-function tabClass(active: boolean): string {
-  return `inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-colors ${
-    active
-      ? "bg-primary text-primary-foreground border-primary"
-      : "bg-card text-foreground hover:bg-accent"
-  }`;
-}
+const UNAVAILABLE: DashboardPanel = { state: "disconnected" };
 
-/** A calendar day (YYYY-MM-DD) as shown to users, e.g. 11 Nov 2026. */
-function appliedDay(day: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${day}T00:00:00Z`));
-}
-
-const groupPresentation = {
-  Overview: {
-    icon: Layers3,
-    description: "Current organizational totals from authorized sources.",
-  },
-  Today: {
-    icon: CalendarDays,
-    description: "Schedules, deadlines and work needing attention.",
-  },
-  Communication: {
-    icon: MessageSquare,
-    description: "Your conversations and permitted meeting previews.",
-  },
-  Analytics: {
-    icon: BarChart3,
-    description:
-      "Delivery measures with their actual periods, units and scope.",
-  },
-  "My work": {
-    icon: ListChecks,
-    description: "Your assignments, personal records and recent activity.",
-  },
-};
 export function DashboardWorkspace({
   access,
   audience,
   accessStatus = "ready",
+  headerInPage = false,
+  alert,
   panels = {},
   day = "",
+  asOf,
   filters,
   initialDraft,
   onDraftChange,
@@ -131,6 +106,11 @@ export function DashboardWorkspace({
   const [toExclusive, setToExclusive] = useState(draft?.toExclusive ?? "");
   const [months, setMonths] = useState(draft?.months ?? 3);
   const [limit, setLimit] = useState(draft?.limit ?? 5);
+  const [error, setError] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [section, setSection] = useState("overview");
+  const campaignRef = useRef<HTMLInputElement>(null);
+  const focusCampaign = useRef(false);
   useEffect(() => {
     onDraftChange?.({
       day: draftDay,
@@ -141,642 +121,822 @@ export function DashboardWorkspace({
       limit,
     });
   }, [onDraftChange, draftDay, campaign, from, toExclusive, months, limit]);
-  const [error, setError] = useState("");
+  // "Choose campaign" opens Filters, then moves focus to the campaign field.
+  useEffect(() => {
+    if (filtersOpen && focusCampaign.current) {
+      focusCampaign.current = false;
+      campaignRef.current?.focus();
+    }
+  }, [filtersOpen]);
+
+  const headerIntro = <DashboardIntro access={access} />;
+
   if (accessStatus !== "ready" || !access)
     return (
-      <section
-        className="space-y-3 rounded-xl border p-5"
-        aria-label="Dashboard access"
-      >
-        <p role={accessStatus === "checking" ? "status" : "alert"}>
-          {accessStatus === "checking"
-            ? "Checking dashboard access…"
-            : accessStatus === "signedOut"
-              ? "Your session ended. Sign in to see your dashboard."
-              : "We could not verify dashboard access. Protected results are hidden."}
-        </p>
-        {accessStatus === "signedOut" ? (
-          <Link href="/login?next=%2Fdashboard" className="underline">
-            Sign in
-          </Link>
-        ) : onCheckAccess ? (
-          <Button onClick={onCheckAccess}>Check access again</Button>
-        ) : null}
-      </section>
+      <div className={styles.workspace}>
+        <DashboardHeaderSlot intro={headerIntro} inPage={headerInPage} />
+        <section
+          aria-label="Dashboard access"
+          className={cx(styles.panel, styles.section)}
+        >
+          <p role={accessStatus === "checking" ? "status" : "alert"}>
+            {accessStatus === "checking"
+              ? "Checking dashboard access…"
+              : accessStatus === "signedOut"
+                ? "Your session ended. Sign in to see your dashboard."
+                : "We could not verify dashboard access. Protected results are hidden."}
+          </p>
+          {accessStatus === "signedOut" ? (
+            <Link href="/login?next=%2Fdashboard">Sign in</Link>
+          ) : onCheckAccess ? (
+            <button
+              type="button"
+              className={styles.primaryButton}
+              style={{ alignSelf: "flex-start" }}
+              onClick={onCheckAccess}
+            >
+              Check access again
+            </button>
+          ) : null}
+        </section>
+      </div>
     );
+
   const context = dashboardContext(access);
   if (!canEnter(access, audience))
     return (
-      <section role="alert" className="bg-card space-y-3 rounded-xl border p-5">
-        <h2 className="text-xl font-semibold">
-          {context?.scope === "Not assigned"
-            ? context.title
-            : "Dashboard access unavailable"}
-        </h2>
-        <p>
-          {context?.scope === "Not assigned"
-            ? context.description
-            : "You do not have access to this dashboard."}
-        </p>
-      </section>
+      <div className={styles.workspace}>
+        <DashboardHeaderSlot intro={headerIntro} inPage={headerInPage} />
+        <section role="alert" className={styles.panel}>
+          <h2 className={styles.sectionTitle}>
+            {context?.scope === "Not assigned"
+              ? context.title
+              : "Dashboard access unavailable"}
+          </h2>
+          <p>
+            {context?.scope === "Not assigned"
+              ? context.description
+              : "You do not have access to this dashboard."}
+          </p>
+        </section>
+      </div>
     );
+
   const cards = visibleCards(access, audience).filter(
     (item) => panels[item.key]?.state !== "denied",
   );
-  const groups = [...new Set(cards.map((item) => item.group))];
+  const byKey = new Map(cards.map((item) => [item.key, item]));
   const routes = destinations(access);
-  const departmentAreas = [
-    {
-      name: "Production",
-      description: "Production projects and delivery",
-      href: "/projects/production",
-    },
-    {
-      name: "Marketing",
-      description: "Marketing campaigns and creative work",
-      href: "/campaigns?type=MARKETING",
-    },
-    {
-      name: "Promotion",
-      description: "Promotion campaigns and activities",
-      href: "/promotion" as Route,
-    },
-    {
-      name: "Manager / Event & Office Manager",
-      description: "Events and office coordination",
-      href: "/events",
-    },
-  ] as const;
-  const permittedRoutes = new Set(routes.map((item) => item.href));
+  const permitted = new Set<string>(routes.map((item) => item.href));
+  const panelOf = (key: string) => panels[key] ?? UNAVAILABLE;
+  const hrefOf = (key: string): Route | undefined => {
+    const href = byKey.get(key)?.href;
+    return href && permitted.has(href.split("?")[0]!) && hasData(panelOf(key))
+      ? href
+      : undefined;
+  };
+  const retry = (key: string) => (onRetry ? () => onRetry(key) : undefined);
+  const shown = (keys: string[]) => keys.filter((key) => byKey.has(key));
+  const titleOf = (key: string) => byKey.get(key)?.title ?? key;
+  const stale = (key: string) =>
+    staleKeys.includes(key) && "data" in panelOf(key);
+  const management = audience === "management";
   const disconnected = cards.some(
     (item) => !panels[item.key] || panels[item.key]?.state === "disconnected",
   );
+  const sectionId = (name: string) => `${id}-${name}`;
+
+  /* ----- Header actions ----- */
+  const related = routes.filter(
+    (route) => route.href === "/reports" || route.href === "/analytics",
+  );
+  const actions = (
+    <>
+      <div className={styles.headerButtons}>
+        {related.map((route) => (
+          <Link
+            key={route.href}
+            href={route.href}
+            className={cx(styles.outlineButton, styles.plain)}
+          >
+            {route.label}
+          </Link>
+        ))}
+        <button
+          type="button"
+          disabled
+          title="Export is unavailable: the approved dashboard contract does not provide exports."
+          aria-describedby={`${id}-export`}
+          className={styles.disabledButton}
+        >
+          Export
+        </button>
+        <button
+          type="button"
+          aria-label="Refresh dashboard"
+          aria-disabled={refreshing || !onRefresh}
+          className={styles.primaryButton}
+          onClick={() => {
+            if (!refreshing) onRefresh?.();
+          }}
+        >
+          <RefreshCw aria-hidden="true" size={16} strokeWidth={2.2} />
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      <span className={styles.subtle}>
+        {asOf ? `Refreshed ${refreshedAt(asOf)} · ` : ""}
+        <span id={`${id}-export`}>
+          Export not available
+          <span className="sr-only">
+            : the approved dashboard contract does not provide exports.
+          </span>
+        </span>
+      </span>
+      {notice ? (
+        <span role="status" className={styles.subtle}>
+          {notice}
+        </span>
+      ) : null}
+    </>
+  );
+
+  /* ----- Sections ----- */
+  const kpiKeys = shown(
+    (management ? managementKpis : employeeKpis).map((kpi) => kpi.key),
+  );
+  const kpiColor = new Map(
+    [...managementKpis, ...employeeKpis].map((kpi) => [kpi.key, kpi.color]),
+  );
+  const attentionKeys = shown(attentionTabs.map((tab) => tab.key));
+  const todayKeys = shown(todayRows.map((row) => row.key));
+  const financeKeys = shown(financeRows);
+  const communicationKeys = shown(
+    management ? communicationRows : employeeCommunicationRows,
+  );
+  const analyticsKeys = shown(analyticsMeasures);
+  const departmentCards = departmentAreas.filter((area) =>
+    permitted.has(area.href.split("?")[0]!),
+  );
+  const showDepartments =
+    management &&
+    (access.role === "SUPER_ADMIN" || access.role === "ADMIN") &&
+    departmentCards.length > 0;
+
+  const sections = [
+    kpiKeys.length && { key: "overview", label: "Overview" },
+    !management &&
+      shown(["myTasks", "myUpcomingDeadlines", "recentActivity", "myTodo"])
+        .length && { key: "work", label: "My work" },
+    (management
+      ? attentionKeys.length + todayKeys.length + financeKeys.length
+      : shown(["todaySchedule"]).length) && { key: "today", label: "Today" },
+    showDepartments && { key: "departments", label: "Departments" },
+    communicationKeys.length && {
+      key: "communication",
+      label: "Communication",
+    },
+    management &&
+      analyticsKeys.length && { key: "analytics", label: "Analytics" },
+  ].filter((entry): entry is { key: string; label: string } => !!entry);
+
+  const communicationRow = (key: string) => {
+    const panel = panelOf(key);
+    const data = "data" in panel ? panel.data : undefined;
+    const scope = "scope" in panel && panel.scope ? panel.scope : "";
+    let detail: ReactNode = listDetail(panel);
+    if (data && "totalConversations" in data) {
+      const unread = data as Schemas["DashboardUnread"];
+      detail = `Across ${unread.totalConversations} conversation${unread.totalConversations === 1 ? "" : "s"}${scope ? ` · ${scope}` : ""}`;
+    } else if (key === "activeChannels") {
+      const list = listOf(panel);
+      detail = list?.items.length ? (
+        <span className={styles.chips}>
+          {list.items.map((item) => (
+            <span key={item.id} className={styles.chip}>
+              # {item.title}
+            </span>
+          ))}
+        </span>
+      ) : (
+        "No active channels"
+      );
+    } else if (key === "upcomingMeetings" || key === "myUpcomingMeetings") {
+      const first = listOf(panel)?.items[0];
+      detail = first
+        ? `${first.title} · ${itemWhen(first)}`
+        : `None scheduled${scope ? ` · ${scope}` : ""}`;
+    }
+    return (
+      <SummaryRow
+        key={key}
+        title={titleOf(key)}
+        detail={detail}
+        value={valueOf(panel)}
+        href={hrefOf(key)}
+        panel={panel}
+        onRetry={retry(key)}
+        refreshing={refreshing}
+        stale={stale(key)}
+      />
+    );
+  };
+
+  const financeRow = (key: string) => {
+    const panel = panelOf(key);
+    if (key !== "budgetPlannedVsApproved")
+      return (
+        <SummaryRow
+          key={key}
+          title={titleOf(key)}
+          detail={listDetail(panel)}
+          value={valueOf(panel)}
+          href={hrefOf(key)}
+          panel={panel}
+          onRetry={retry(key)}
+          refreshing={refreshing}
+          stale={stale(key)}
+        />
+      );
+    const budget = ("data" in panel ? panel.data : undefined) as
+      Schemas["DashboardBudgetList"] | undefined;
+    const first = budget?.items[0];
+    const more = (budget?.items.length ?? 0) - 1;
+    return (
+      <SummaryRow
+        key={key}
+        title={titleOf(key)}
+        detail={
+          first
+            ? `${first.eventName}: ${first.actualApproved} approved, ${first.actualPending} pending of ${first.plannedAmount ? `${first.plannedAmount} ${first.currency ?? ""}`.trim() : "no plan"}${more > 0 || budget?.hasMore ? ` · ${more > 0 ? more : ""} more` : ""}`
+            : "No event budgets in scope"
+        }
+        value={
+          budget?.items.length
+            ? `${budget.items.length}${budget.hasMore ? "+" : ""}`
+            : null
+        }
+        href={hrefOf(key)}
+        panel={panel}
+        onRetry={retry(key)}
+        refreshing={refreshing}
+        stale={stale(key)}
+      />
+    );
+  };
+
+  const listPanel = (key: string, className: string | undefined) => (
+    <TabbedListPanel
+      key={key}
+      id={`${sectionId("list")}-${key}`}
+      title={titleOf(key)}
+      className={className}
+      staleKeys={staleKeys}
+      onRetry={onRetry}
+      refreshing={refreshing}
+      tabs={[
+        {
+          key,
+          label: titleOf(key),
+          panel: panelOf(key),
+          linkLabel: `Open ${titleOf(key).toLowerCase()} workspace`,
+          href: hrefOf(key),
+        },
+      ]}
+    />
+  );
+
+  const overviewSubtitle = !management
+    ? "Your assignments, personal records and conversations"
+    : context?.scope && context.scope !== "All departments"
+      ? `Current ${context.scope} totals from authorized sources`
+      : "Current organizational totals from authorized sources";
+
   return (
-    <div className={`${styles.workspace} min-w-0 space-y-8`}>
+    <div className={styles.workspace}>
       <a
         href={`#${id}-results`}
         className="sr-only rounded-md underline focus:not-sr-only"
       >
         Skip to dashboard results
       </a>
-      <section
-        className={styles.introduction}
-        aria-labelledby={`${id}-view-title`}
-      >
-        <div>
-          <p className="bg-card text-foreground mb-3 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm font-semibold">
-            <span
-              aria-hidden="true"
-              className="bg-primary size-2 rounded-full"
-            />
-            {context ? `${context.role} · ${context.scope}` : "Your dashboard"}
-          </p>
-          <h2
-            id={`${id}-view-title`}
-            className="text-3xl font-extrabold tracking-tight sm:text-4xl"
-          >
-            {context
-              ? context.role === "Super Admin"
-                ? "Company overview"
-                : "Your department workspace"
-              : audience === "management"
-                ? "Management overview"
-                : "Your work today"}
-          </h2>
-        </div>
-        {access.role === "SUPER_ADMIN" ? (
-          <BrandLogo decorative className="hidden h-16 w-auto lg:block" />
-        ) : null}
-        {routes.some(
-          (route) => route.href === "/reports" || route.href === "/analytics",
-        ) ? (
-          <nav
-            aria-label="Dashboard related workspaces"
-            className="flex flex-wrap gap-2"
-          >
-            {routes
-              .filter(
-                (route) =>
-                  route.href === "/reports" || route.href === "/analytics",
-              )
-              .map((route) => (
-                <Link
-                  key={route.href}
-                  href={route.href}
-                  className={styles.destination}
-                >
-                  {route.label}
-                </Link>
-              ))}
-          </nav>
-        ) : null}
-        <div className="flex w-full flex-col gap-3 sm:w-auto sm:items-start">
-          <Button
-            type="button"
-            onClick={() => {
-              if (!refreshing) onRefresh?.();
-            }}
-            disabled={!onRefresh}
-            aria-disabled={refreshing}
-            className="aria-disabled:opacity-50"
-          >
-            {refreshing ? "Refreshing…" : "Refresh dashboard"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled
-            aria-describedby={`${id}-export`}
-          >
-            Export dashboard
-          </Button>
-          <p id={`${id}-export`} className="text-muted-foreground text-sm">
-            Export is unavailable: the approved dashboard contract does not
-            provide exports.
-          </p>
-        </div>
-      </section>
-      {groups.length > 0 ? (
-        <nav aria-label="Dashboard sections" className="flex flex-wrap gap-2">
-          {access.role === "SUPER_ADMIN" ? (
-            <a href={`#${id}-departments`} className={tabClass(true)}>
-              <LayoutGrid aria-hidden="true" className="size-4" />
-              Department workspaces
-            </a>
-          ) : null}
-          {groups.map((group, index) => {
-            const TabIcon = tabIcons[group] ?? LayoutGrid;
-            return (
-              <a
-                key={group}
-                href={`#${id}-${group}`}
-                className={tabClass(
-                  access.role !== "SUPER_ADMIN" && index === 0,
-                )}
-              >
-                <TabIcon aria-hidden="true" className="size-4" />
-                {group}
-              </a>
-            );
-          })}
-        </nav>
-      ) : null}
-      {access.role === "SUPER_ADMIN" ? (
-        <section aria-labelledby={`${id}-departments`} className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3
-                id={`${id}-departments`}
-                className="text-2xl font-extrabold tracking-tight"
-              >
-                Department workspaces
-              </h3>
-              <p className="text-muted-foreground text-sm">
-                Choose an area of the company to manage.
-              </p>
-            </div>
-            {routes.some((route) => route.href === "/departments") ? (
-              <Link href="/departments" className={styles.destination}>
-                Manage departments
-              </Link>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap justify-center gap-4 @min-[64rem]:gap-5">
-            {departmentAreas.map((area) => {
-              const available = routes.some(
-                (route) => route.href === area.href.split("?")[0],
-              );
-              return (
-                <div
-                  key={area.name}
-                  className={`${styles.departmentCard} shrink grow-0 basis-96 @min-[40rem]:basis-60 @min-[64rem]:basis-56`}
-                >
-                  <Layers3
-                    aria-hidden="true"
-                    className="text-primary mb-4 size-6"
-                  />
-                  <h4 className="font-semibold">{area.name}</h4>
-                  <p className="text-muted-foreground mt-2 text-sm">
-                    {area.description}
-                  </p>
-                  {available ? (
-                    <Link
-                      href={area.href}
-                      className={`${styles.destination} mt-4`}
-                    >
-                      Open {area.name}
-                    </Link>
-                  ) : (
-                    <p className="text-muted-foreground mt-4 text-sm">
-                      Module access is not granted.
-                    </p>
+      <DashboardHeaderSlot
+        intro={headerIntro}
+        actions={actions}
+        inPage={headerInPage}
+      />
+
+      {/* Section tabs + filters */}
+      <section aria-label="Dashboard controls" className={styles.toolbar}>
+        <div className={styles.toolbarRow}>
+          {sections.length > 0 ? (
+            <nav aria-label="Dashboard sections" className={styles.segmented}>
+              {sections.map((entry) => (
+                <a
+                  key={entry.key}
+                  href={`#${sectionId(entry.key)}`}
+                  aria-current={section === entry.key ? "true" : undefined}
+                  onClick={() => setSection(entry.key)}
+                  className={cx(
+                    styles.segment,
+                    styles.plain,
+                    section === entry.key && styles.segmentActive,
                   )}
-                </div>
-              );
-            })}
-          </div>
-          {routes.some((route) => route.href === "/users") ? (
-            <p className="text-muted-foreground text-sm">
-              Assign each manager or member a role and department in{" "}
-              <Link
-                href="/users"
-                className="text-primary underline underline-offset-4"
-              >
-                Users
-              </Link>
-              .
-            </p>
-          ) : null}
-        </section>
-      ) : null}
-      <section
-        aria-label="Dashboard controls"
-        className={`${styles.controls} bg-card flex flex-col gap-3.5 rounded-2xl border p-[18px]`}
-      >
-        <form
-          className={styles.filters}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const next = {
-              ...defaultDashboardFilters(),
-              day: draftDay,
-              limit,
-              ...(audience === "management"
-                ? { from, toExclusive, months, promotionCampaignId: campaign }
-                : {}),
-            };
-            const invalid = dashboardFilterError(audience, next);
-            if (invalid) {
-              setError(invalid);
-              return;
-            }
-            setError("");
-            onApply?.(next);
-          }}
-        >
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-audience`}>Dashboard view</Label>
-            <select
-              id={`${id}-audience`}
-              value={audience}
-              disabled={!onAudienceChange || refreshing}
-              onChange={(event) =>
-                onAudienceChange?.(event.target.value as Audience)
-              }
-              className="bg-background border-input focus-visible:outline-ring min-h-10 rounded-md border px-3 focus-visible:outline-2"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    textDecoration: "none",
+                  }}
+                >
+                  {entry.label}
+                </a>
+              ))}
+            </nav>
+          ) : (
+            <span />
+          )}
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls={`${id}-filters`}
+            className={cx(styles.outlineButton, styles.compact)}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <SlidersHorizontal aria-hidden="true" size={16} />
+            Filters · {management ? "Management overview" : "My work"}
+          </button>
+        </div>
+        {filtersOpen ? (
+          <div id={`${id}-filters`} className={styles.filterPanel}>
+            <form
+              className={styles.filterGrid}
+              onSubmit={(event) => {
+                event.preventDefault();
+                const next = {
+                  ...defaultDashboardFilters(),
+                  day: draftDay,
+                  limit,
+                  ...(management
+                    ? {
+                        from,
+                        toExclusive,
+                        months,
+                        promotionCampaignId: campaign,
+                      }
+                    : {}),
+                };
+                const invalid = dashboardFilterError(audience, next);
+                if (invalid) {
+                  setError(invalid);
+                  return;
+                }
+                setError("");
+                onApply?.(next);
+              }}
             >
-              {(["management", "employee"] as const)
-                .filter((value) => canEnter(access, value))
-                .map((value) => (
-                  <option key={value} value={value}>
-                    {value === "management" ? "Management overview" : "My work"}
-                  </option>
-                ))}
-            </select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-day`}>Today (EAT)</Label>
-            <Input
-              id={`${id}-day`}
-              type="date"
-              value={draftDay}
-              onChange={(event) => setDraftDay(event.target.value)}
-              disabled={!onApply || refreshing}
-              className="w-full min-w-0"
-            />
-          </div>
-          {audience === "management" ? (
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor={`${id}-campaign`}>
-                Promotion campaign UUID (optional)
-              </Label>
-              <Input
-                id={`${id}-campaign`}
-                value={campaign}
-                onChange={(event) => setCampaign(event.target.value)}
-                disabled={!onApply || refreshing}
-                aria-describedby={`${id}-promotion`}
-              />
-            </div>
-          ) : null}
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-limit`}>Items per list (1–10)</Label>
-            <Input
-              id={`${id}-limit`}
-              type="number"
-              min={1}
-              max={10}
-              step={1}
-              value={limit}
-              onChange={(event) => setLimit(Number(event.target.value))}
-              disabled={!onApply || refreshing}
-              className="w-32"
-            />
-          </div>
-          {audience === "management" ? (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor={`${id}-from`}>Cohort start (EAT)</Label>
-                <Input
-                  id={`${id}-from`}
+              <div className={styles.field}>
+                <label htmlFor={`${id}-audience`}>Dashboard view</label>
+                <select
+                  id={`${id}-audience`}
+                  value={audience}
+                  disabled={!onAudienceChange || refreshing}
+                  onChange={(event) =>
+                    onAudienceChange?.(event.target.value as Audience)
+                  }
+                >
+                  {(["management", "employee"] as const)
+                    .filter((value) => canEnter(access, value))
+                    .map((value) => (
+                      <option key={value} value={value}>
+                        {value === "management"
+                          ? "Management overview"
+                          : "My work"}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className={styles.field}>
+                <label htmlFor={`${id}-day`}>Today (EAT)</label>
+                <input
+                  id={`${id}-day`}
                   type="date"
-                  value={from}
-                  onChange={(event) => setFrom(event.target.value)}
+                  value={draftDay}
+                  onChange={(event) => setDraftDay(event.target.value)}
                   disabled={!onApply || refreshing}
-                  className="w-full min-w-0"
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor={`${id}-end`}>Cohort end, excluded (EAT)</Label>
-                <Input
-                  id={`${id}-end`}
-                  type="date"
-                  value={toExclusive}
-                  onChange={(event) => setToExclusive(event.target.value)}
-                  disabled={!onApply || refreshing}
-                  className="w-full min-w-0"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor={`${id}-months`}>Monthly buckets (1–12)</Label>
-                <Input
-                  id={`${id}-months`}
+              {management ? (
+                <div className={styles.field}>
+                  <label htmlFor={`${id}-campaign`}>
+                    Promotion campaign UUID
+                  </label>
+                  <input
+                    id={`${id}-campaign`}
+                    ref={campaignRef}
+                    placeholder="Optional"
+                    value={campaign}
+                    onChange={(event) => setCampaign(event.target.value)}
+                    disabled={!onApply || refreshing}
+                  />
+                </div>
+              ) : null}
+              <div className={styles.field}>
+                <label htmlFor={`${id}-limit`}>Items per list (1–10)</label>
+                <input
+                  id={`${id}-limit`}
                   type="number"
                   min={1}
-                  max={12}
+                  max={10}
                   step={1}
-                  value={months}
-                  onChange={(event) => setMonths(Number(event.target.value))}
+                  value={limit}
+                  onChange={(event) => setLimit(Number(event.target.value))}
                   disabled={!onApply || refreshing}
-                  className="w-32"
                 />
               </div>
-            </>
-          ) : null}
-          <Button disabled={!onApply || refreshing}>Apply filters</Button>
-        </form>
-        {audience === "management" ? (
-          <p id={`${id}-promotion`} className="text-muted-foreground text-sm">
-            Choose a campaign to see promotion performance; no campaign is
-            guessed.
-          </p>
+              {management ? (
+                <>
+                  <div className={styles.field}>
+                    <label htmlFor={`${id}-from`}>Cohort start (EAT)</label>
+                    <input
+                      id={`${id}-from`}
+                      type="date"
+                      value={from}
+                      onChange={(event) => setFrom(event.target.value)}
+                      disabled={!onApply || refreshing}
+                    />
+                  </div>
+                  <div className={styles.field}>
+                    <label htmlFor={`${id}-end`}>Cohort end, excl. (EAT)</label>
+                    <input
+                      id={`${id}-end`}
+                      type="date"
+                      value={toExclusive}
+                      onChange={(event) => setToExclusive(event.target.value)}
+                      disabled={!onApply || refreshing}
+                    />
+                  </div>
+                  <div className={styles.field}>
+                    <label htmlFor={`${id}-months`}>
+                      Monthly buckets (1–12)
+                    </label>
+                    <input
+                      id={`${id}-months`}
+                      type="number"
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={months}
+                      onChange={(event) =>
+                        setMonths(Number(event.target.value))
+                      }
+                      disabled={!onApply || refreshing}
+                    />
+                  </div>
+                </>
+              ) : null}
+              <button
+                className={styles.applyButton}
+                disabled={!onApply || refreshing}
+              >
+                Apply filters
+              </button>
+            </form>
+            {error ? (
+              <p role="alert" className={styles.help}>
+                {error}
+              </p>
+            ) : null}
+            <p className={styles.help}>
+              {management
+                ? "Cohort dates affect task and department analytics only; leave both blank for the current EAT month (max 366 days). Choose a campaign to see promotion performance — none is guessed. Lists are bounded previews, not full workspaces."
+                : "Your assignments, personal records and conversation memberships only. Lists are bounded previews, not full workspaces."}
+            </p>
+          </div>
         ) : null}
-        {audience === "management" ? (
-          <p className="text-muted-foreground text-sm">
-            Cohort dates affect task/department analytics only; leave both blank
-            for the current EAT month. Maximum 366 days. Monthly buckets end in
-            the current, partial EAT month. Lists are bounded previews, not
-            paginated full workspaces.
-          </p>
-        ) : null}
-        {error ? <p role="alert">{error}</p> : null}
-        <p className="text-muted-foreground text-sm">
-          {day ? `Applied day: ${appliedDay(day)} (EAT). ` : ""}
-          {audience === "management"
-            ? "Overview totals are current all-time state. Operational cards may have narrower scope."
-            : "Your assignments, personal records and conversation memberships only."}{" "}
-          Upcoming means the next seven days from the server refresh.
-        </p>
       </section>
+
+      {alert}
       {disconnected ? (
-        <p role="status" className="bg-muted rounded-lg border p-4">
-          Dashboard data is not connected yet (EVE-181). No sample metrics or
-          zero totals are shown.
+        <p role="status" className={styles.notice}>
+          Dashboard data is not connected yet. No sample metrics or zero totals
+          are shown.
         </p>
       ) : null}
-      {notice ? <p role="status">{notice}</p> : null}
+      {staleKeys.length > 0 ? (
+        <p role="status" className={cx(styles.notice, styles.subtle)}>
+          Stale: last successful results in this account and scope. Refresh to
+          update.
+        </p>
+      ) : null}
+
       <div
         id={`${id}-results`}
         tabIndex={-1}
-        className="min-w-0 space-y-6 focus-visible:outline-2"
         aria-busy={refreshing}
+        className={styles.workspace}
       >
         {cards.length === 0 ? (
-          <p>
+          <p className={styles.notice}>
             No dashboard cards are available with your current source
             permissions.
           </p>
         ) : null}
-        {groups.map((group) => {
-          const groupCards = cards.filter((item) => item.group === group);
-          const { icon: Icon, description } = groupPresentation[group];
-          return (
-            <section
-              key={group}
-              aria-labelledby={`${id}-${group}`}
-              className="min-w-0 space-y-3"
-            >
-              <div className="flex items-start gap-3">
-                <span className={styles.groupIcon}>
-                  <Icon aria-hidden="true" size={20} />
-                </span>
-                <div>
-                  <h2
-                    id={`${id}-${group}`}
-                    className="text-2xl font-extrabold tracking-tight"
-                  >
-                    {group}
-                  </h2>
-                  <p className="text-muted-foreground mt-1 text-sm">
-                    {description}
-                  </p>
-                </div>
-              </div>
-              <div
-                className={
-                  group === "Today"
-                    ? "grid min-w-0 grid-cols-1 gap-4 @min-[48rem]:grid-cols-2"
-                    : "flex min-w-0 flex-wrap justify-center gap-4 @min-[64rem]:gap-5"
-                }
+
+        {/* Overview KPI strip */}
+        {kpiKeys.length ? (
+          <section
+            id={sectionId("overview")}
+            aria-labelledby={`${sectionId("overview")}-title`}
+            className={styles.section}
+          >
+            <div className={styles.sectionHead}>
+              <h2
+                id={`${sectionId("overview")}-title`}
+                className={styles.sectionTitle}
               >
-                {(group === "Today"
-                  ? [groupCards.slice(0, 3), groupCards.slice(3)]
-                  : [groupCards]
-                ).map((column, columnIndex) => (
-                  <div
-                    key={columnIndex}
-                    className={
-                      group === "Today"
-                        ? "flex min-w-0 flex-col gap-4"
-                        : "contents"
-                    }
+                Overview
+              </h2>
+              <span className={styles.subtitle}>{overviewSubtitle}</span>
+            </div>
+            <div className={styles.kpiGrid}>
+              {kpiKeys.map((key) => (
+                <KpiTile
+                  key={key}
+                  title={titleOf(key)}
+                  color={kpiColor.get(key) ?? "#6E2B45"}
+                  panel={panelOf(key)}
+                  href={hrefOf(key)}
+                  stale={stale(key)}
+                  onRetry={retry(key)}
+                  refreshing={refreshing}
+                  summaryOnly={!management}
+                />
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {management ? (
+          <>
+            {/* Needs attention + Today */}
+            {attentionKeys.length + todayKeys.length + financeKeys.length ? (
+              <div id={sectionId("today")} className={styles.split}>
+                {attentionKeys.length ? (
+                  <TabbedListPanel
+                    id={`${sectionId("attention")}-title`}
+                    title="Needs attention"
+                    className={styles.wide}
+                    staleKeys={staleKeys}
+                    onRetry={onRetry}
+                    refreshing={refreshing}
+                    tabs={attentionTabs
+                      .filter((tab) => byKey.has(tab.key))
+                      .map((tab) => ({
+                        key: tab.key,
+                        label: titleOf(tab.key),
+                        panel: panelOf(tab.key),
+                        linkLabel: tab.linkLabel,
+                        href: hrefOf(tab.key),
+                      }))}
+                  />
+                ) : null}
+                {todayKeys.length + financeKeys.length ? (
+                  <section
+                    aria-labelledby={`${sectionId("today")}-title`}
+                    className={cx(styles.panel, styles.narrow)}
                   >
-                    {column.map((item) => {
-                      const panel = panels[item.key] ?? {
-                        state: "disconnected" as const,
-                      };
-                      const supplied = "data" in panel;
-                      const icon = cardIcons[item.key];
-                      const hasDestination = Boolean(
-                        item.href &&
-                        permittedRoutes.has(item.href) &&
-                        (panel.state === "ready" ||
-                          panel.state === "empty" ||
-                          panel.state === "partial"),
-                      );
-                      return (
-                        <Card
-                          key={item.key}
-                          className={`${styles.card} min-w-0 shrink grow-0 basis-80 gap-3 @min-[48rem]:basis-72 ${group === "Overview" ? "min-h-44 gap-2 p-[18px_18px_8px] @min-[64rem]:basis-88" : "@min-[64rem]:basis-96"} ${hasDestination ? "transition-shadow hover:shadow-md" : ""}`}
-                        >
-                          <CardHeader
-                            className={
-                              group === "Overview"
-                                ? "flex-col items-start gap-3 space-y-0"
-                                : "flex-row items-start gap-3 space-y-0"
-                            }
-                          >
-                            {icon ? (
-                              <DashboardIconBadge
-                                icon={icon.icon}
-                                tone={icon.tone}
-                              />
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                              <h3
-                                id={`${id}-${item.key}`}
-                                className="font-semibold"
-                              >
-                                {item.title}
-                              </h3>
-                              {"scope" in panel &&
-                              panel.scope &&
-                              group !== "Overview" ? (
-                                <p className="text-muted-foreground text-sm">
-                                  Scope: {panel.scope}
-                                </p>
-                              ) : null}
-                            </div>
-                          </CardHeader>
-                          <CardContent>
-                            {staleKeys.includes(item.key) && supplied ? (
-                              <p
-                                role="status"
-                                className="flex items-center gap-2"
-                              >
-                                <Badge variant="warning">Stale</Badge>
-                                <span>
-                                  Stale: last successful results in this account
-                                  and scope. Refresh to update.
-                                </span>
-                              </p>
-                            ) : null}
-                            {panel.state === "loading" ? (
-                              <p role="status">
-                                Loading {item.title.toLowerCase()}…
-                              </p>
-                            ) : panel.state === "disconnected" ? (
-                              <p className="text-muted-foreground text-sm">
-                                Not connected. Results will appear after live
-                                integration.
-                              </p>
-                            ) : panel.state === "selectionRequired" ? (
-                              <p>
-                                Choose a promotion campaign above to see
-                                results.
-                              </p>
-                            ) : panel.state === "unavailable" ? (
-                              <div className="space-y-2">
-                                <p role="status">
-                                  This card is unavailable. Other cards remain
-                                  usable.
-                                </p>
-                                {panel.requestId ? (
-                                  <p className="text-sm break-all">
-                                    Support reference: {panel.requestId}
-                                  </p>
-                                ) : null}
-                                {panel.retryable && onRetry ? (
-                                  <Button
-                                    variant="outline"
-                                    aria-disabled={refreshing}
-                                    className="aria-disabled:opacity-50"
-                                    onClick={() => {
-                                      if (!refreshing) onRetry(item.key);
-                                    }}
-                                  >
-                                    Retry {item.title.toLowerCase()}
-                                  </Button>
-                                ) : (
-                                  <p className="text-sm">
-                                    {panel.retryable
-                                      ? "Retry will be available after live integration."
-                                      : "Retry is not available for this failure."}
-                                  </p>
-                                )}
-                              </div>
-                            ) : (
-                              <>
-                                {panel.state === "partial" ? (
-                                  <p
-                                    role="status"
-                                    className="flex items-center gap-2"
-                                  >
-                                    <Badge variant="warning">Partial</Badge>
-                                    Some sources could not be loaded. The
-                                    successful sources are shown.
-                                  </p>
-                                ) : null}
-                                {panel.sources ? (
-                                  <ul className="text-muted-foreground text-sm">
-                                    {Object.entries(panel.sources)
-                                      .filter(
-                                        ([, source]) =>
-                                          source.state !== "denied",
-                                      )
-                                      .map(([source, value]) => (
-                                        <li key={source}>
-                                          {source}: {value.state}
-                                          {value.retryable
-                                            ? " (retryable)"
-                                            : ""}
-                                        </li>
-                                      ))}
-                                  </ul>
-                                ) : null}
-                                <DashboardResults
-                                  card={panel}
-                                  cardKey={item.key}
-                                />
-                                {panel.state === "partial" &&
-                                (panel.retryable ||
-                                  Object.values(panel.sources ?? {}).some(
-                                    (source) =>
-                                      source.state === "unavailable" &&
-                                      source.retryable,
-                                  )) &&
-                                onRetry ? (
-                                  <Button
-                                    variant="outline"
-                                    aria-disabled={refreshing}
-                                    className="aria-disabled:opacity-50"
-                                    onClick={() => {
-                                      if (!refreshing) onRetry(item.key);
-                                    }}
-                                  >
-                                    Retry {item.title.toLowerCase()}
-                                  </Button>
-                                ) : null}
-                              </>
-                            )}
-                            {hasDestination && item.href ? (
-                              <Link
-                                href={item.href}
-                                className={styles.destination}
-                              >
-                                Open {item.title.toLowerCase()} workspace
-                              </Link>
-                            ) : null}
-                          </CardContent>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                ))}
+                    <SectionHead
+                      id={`${sectionId("today")}-title`}
+                      title="Today"
+                      subtitle={
+                        day
+                          ? `${longDay(day)} · schedules and deadlines`
+                          : "Schedules and deadlines"
+                      }
+                    />
+                    {todayRows
+                      .filter((row) => byKey.has(row.key))
+                      .map((row) => {
+                        const panel = panelOf(row.key);
+                        return (
+                          <SummaryRow
+                            key={row.key}
+                            title={titleOf(row.key)}
+                            initials={row.initials}
+                            tone={row.tone}
+                            detail={listDetail(panel)}
+                            value={valueOf(panel)}
+                            href={hrefOf(row.key)}
+                            panel={panel}
+                            onRetry={retry(row.key)}
+                            refreshing={refreshing}
+                            stale={stale(row.key)}
+                          />
+                        );
+                      })}
+                    {financeKeys.length ? (
+                      <>
+                        {todayKeys.length ? (
+                          <div aria-hidden="true" className={styles.divider} />
+                        ) : null}
+                        <span className={styles.overline}>FINANCE</span>
+                        {financeKeys.map(financeRow)}
+                      </>
+                    ) : null}
+                  </section>
+                ) : null}
               </div>
-            </section>
-          );
-        })}
+            ) : null}
+
+            {/* Department workspaces */}
+            {showDepartments ? (
+              <section
+                id={sectionId("departments")}
+                aria-labelledby={`${sectionId("departments")}-title`}
+                className={styles.section}
+              >
+                <div className={styles.panelHead}>
+                  <div className={styles.panelTitleBlock}>
+                    <h2
+                      id={`${sectionId("departments")}-title`}
+                      className={styles.sectionTitle}
+                    >
+                      Department workspaces
+                    </h2>
+                    <span className={styles.subtitle}>
+                      Choose an area to manage
+                      {permitted.has("/users") ? (
+                        <>
+                          {" "}
+                          · assign roles and departments in{" "}
+                          <Link href="/users" className={styles.inlineLink}>
+                            Users
+                          </Link>
+                        </>
+                      ) : null}
+                    </span>
+                  </div>
+                  {permitted.has("/departments") ? (
+                    <Link
+                      href="/departments"
+                      className={cx(
+                        styles.outlineButton,
+                        styles.compact,
+                        styles.plain,
+                      )}
+                    >
+                      Manage departments
+                    </Link>
+                  ) : null}
+                </div>
+                <div className={styles.deptGrid}>
+                  {departmentCards.map((area) => (
+                    <Link
+                      key={area.name}
+                      href={area.href as Route}
+                      className={cx(styles.dept, styles.plain)}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={styles.deptBadge}
+                        style={{
+                          background: area.background,
+                          color: area.color,
+                        }}
+                      >
+                        {area.initial}
+                      </span>
+                      <span className={styles.summaryText}>
+                        <span className={styles.deptName}>{area.name}</span>
+                        <span className={styles.deptDesc}>
+                          {area.description}
+                        </span>
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        size={18}
+                        className={styles.deptChevron}
+                      />
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Communication + Analytics */}
+            {communicationKeys.length + analyticsKeys.length ? (
+              <div className={styles.split}>
+                {communicationKeys.length ? (
+                  <section
+                    id={sectionId("communication")}
+                    aria-labelledby={`${sectionId("communication")}-title`}
+                    className={cx(styles.panel, styles.commPanel)}
+                  >
+                    <SectionHead
+                      id={`${sectionId("communication")}-title`}
+                      title="Communication"
+                      subtitle="Your conversations and meetings"
+                    />
+                    {communicationKeys.map(communicationRow)}
+                  </section>
+                ) : null}
+                {analyticsKeys.length ? (
+                  <section
+                    id={sectionId("analytics")}
+                    aria-labelledby={`${sectionId("analytics")}-title`}
+                    className={cx(styles.panel, styles.analyticsPanel)}
+                  >
+                    <div className={styles.sectionHead}>
+                      <SectionHead
+                        id={`${sectionId("analytics")}-title`}
+                        title="Analytics"
+                        subtitle="Delivery measures · all-time work, live state"
+                      />
+                      {asOf ? (
+                        <span className={styles.subtle}>
+                          Refreshed {refreshedAt(asOf)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className={styles.analyticsGrid}>
+                      {analyticsKeys.map((key) => (
+                        <AnalyticsMeasure
+                          key={key}
+                          cardKey={key}
+                          title={titleOf(key)}
+                          panel={panelOf(key)}
+                          href={hrefOf(key)}
+                          onRetry={retry(key)}
+                          refreshing={refreshing}
+                          onChooseCampaign={() => {
+                            if (filtersOpen) campaignRef.current?.focus();
+                            else {
+                              focusCampaign.current = true;
+                              setFiltersOpen(true);
+                            }
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {/* Employee: My work + Today */}
+            {shown(["myTasks", "todaySchedule"]).length ? (
+              <div id={sectionId("work")} className={styles.split}>
+                {byKey.has("myTasks")
+                  ? listPanel("myTasks", styles.wide)
+                  : null}
+                {byKey.has("todaySchedule") ? (
+                  <div
+                    id={sectionId("today")}
+                    className={cx(styles.section, styles.narrow)}
+                  >
+                    {listPanel("todaySchedule", "")}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {shown(["myUpcomingDeadlines", "myTodo"]).length ? (
+              <div
+                id={byKey.has("myTasks") ? undefined : sectionId("work")}
+                className={styles.split}
+              >
+                {byKey.has("myUpcomingDeadlines")
+                  ? listPanel("myUpcomingDeadlines", styles.wide)
+                  : null}
+                {byKey.has("myTodo")
+                  ? listPanel("myTodo", styles.narrow)
+                  : null}
+              </div>
+            ) : null}
+            {shown(["recentActivity"]).length || communicationKeys.length ? (
+              <div className={styles.split}>
+                {byKey.has("recentActivity")
+                  ? listPanel("recentActivity", styles.wide)
+                  : null}
+                {communicationKeys.length ? (
+                  <section
+                    id={sectionId("communication")}
+                    aria-labelledby={`${sectionId("communication")}-title`}
+                    className={cx(styles.panel, styles.narrow)}
+                  >
+                    <SectionHead
+                      id={`${sectionId("communication")}-title`}
+                      title="Communication"
+                      subtitle="Your conversations and meetings"
+                    />
+                    {communicationKeys.map(communicationRow)}
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
     </div>
   );
