@@ -269,6 +269,7 @@ export class ReportsService {
         ? userId
         : undefined;
     return {
+      viewerId: userId,
       organization,
       ...(adminUserId ? { adminUserId } : {}),
       ...(departmentId ? { departmentId } : {}),
@@ -281,6 +282,9 @@ export class ReportsService {
     report: ReportRecord,
     visibility: ReportVisibility,
   ): boolean {
+    // A draft belongs to its author until it is submitted.
+    if (report.status === "DRAFT" && report.authorId !== visibility.viewerId)
+      return false;
     return (
       visibility.organization ||
       (!!visibility.departmentId &&

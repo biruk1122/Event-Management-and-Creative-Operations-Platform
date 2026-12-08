@@ -673,6 +673,59 @@ describe("ReportsWorkspace", () => {
     ).toBeVisible();
   });
 
+  it("offers a revised report back to the reviewer who returned it", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const revised = {
+      ...detail,
+      status: "DRAFT" as const,
+      nextWeekPlan: "Tour",
+      reviews: [
+        {
+          id: "review-1",
+          outcome: "CHANGES_REQUESTED" as const,
+          note: "Clarify weather",
+          reviewerId: "admin-2",
+          reviewedAt: "2024-03-04T09:00:00.000Z",
+        },
+      ],
+    };
+    const recipients = [
+      { id: "manager-1", name: "Morgan Manager", role: "DEPARTMENT_MANAGER" },
+      { id: "admin-2", name: "Abel Admin", role: "ADMIN" },
+    ] as const;
+    const { rerender } = render(
+      <ReportsWorkspace
+        {...base}
+        selectedId="report-1"
+        detail={revised}
+        recipients={recipients}
+        onSubmit={onSubmit}
+      />,
+    );
+    const picker = screen.getByLabelText("Submit to");
+    expect(picker).toHaveValue("admin-2");
+    // The author can still send it to someone else.
+    await user.selectOptions(picker, "manager-1");
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(onSubmit).toHaveBeenLastCalledWith("report-1", "manager-1");
+
+    // A reviewer who can no longer receive it is not pre-selected.
+    rerender(
+      <ReportsWorkspace
+        {...base}
+        selectedId="report-1"
+        detail={{ ...revised, id: "report-2" }}
+        recipients={[recipients[0]]}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByLabelText("Submit to")).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: "Submit for review" }),
+    ).toBeDisabled();
+  });
+
   it("selects a lone Super Admin for an Admin's report, and a lone manager is still a choice", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

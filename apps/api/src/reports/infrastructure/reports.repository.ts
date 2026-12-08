@@ -63,6 +63,9 @@ const include = {
 export type ReportRecord = Prisma.ReportGetPayload<{ include: typeof include }>;
 
 export interface ReportVisibility {
+  /** The reader. A draft is visible to its author alone, whatever the
+   * reader's scope: it reaches a reviewer only once submitted. */
+  viewerId: string;
   organization: boolean;
   departmentId?: string;
   /** Departments the caller oversees read-only (EVE-229). */
@@ -141,9 +144,12 @@ function hiddenFromAdminWhere(adminId: string): Prisma.ReportWhereInput {
   };
 }
 
-function visibilityWhere(
-  visibility: ReportVisibility,
-): Prisma.ReportWhereInput {
+/** Another person's draft is never readable: see `ReportVisibility`. */
+function draftsOwnWhere(viewerId: string): Prisma.ReportWhereInput {
+  return { OR: [{ status: { not: "DRAFT" } }, { authorId: viewerId }] };
+}
+
+function scopeWhere(visibility: ReportVisibility): Prisma.ReportWhereInput {
   if (visibility.organization)
     return visibility.adminUserId
       ? hiddenFromAdminWhere(visibility.adminUserId)
@@ -155,6 +161,16 @@ function visibilityWhere(
     or.push({ departmentId: { in: visibility.overseenDepartmentIds } });
   if (visibility.selfUserId) or.push({ authorId: visibility.selfUserId });
   return { OR: or };
+}
+
+/** Every report read (list, summary, detail, review, files, export) goes
+ * through this, so the scope and the draft rule hold everywhere. */
+function visibilityWhere(
+  visibility: ReportVisibility,
+): Prisma.ReportWhereInput {
+  return {
+    AND: [scopeWhere(visibility), draftsOwnWhere(visibility.viewerId)],
+  };
 }
 
 /**

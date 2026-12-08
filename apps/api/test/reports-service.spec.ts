@@ -234,11 +234,19 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
 
   it("rejects starting review on a non-submitted report", async () => {
     repo.findById!.mockResolvedValue(
-      makeReport({ status: "DRAFT", authorId: OTHER }),
+      makeReport({ status: "CHANGES_REQUESTED", authorId: OTHER }),
     );
     await expectCode(
       service.startReview(ACTOR, "report-1", "req-1"),
       "REPORT_INVALID_TRANSITION",
+    );
+    // Another person's draft is not readable at all, let alone reviewable.
+    repo.findById!.mockResolvedValue(
+      makeReport({ status: "DRAFT", authorId: OTHER }),
+    );
+    await expectCode(
+      service.startReview(ACTOR, "report-1", "req-1"),
+      "PERMISSION_DENIED",
     );
     expect(repo.startReview).not.toHaveBeenCalled();
   });
@@ -279,13 +287,21 @@ describe("ReportsService - optional Under Review step (EOM-01)", () => {
     expect(result.status).toBe("REVIEWED");
   });
 
-  it("rejects a final decision on a draft report", async () => {
+  it("rejects a final decision on a report that is not awaiting review", async () => {
+    repo.findById!.mockResolvedValue(
+      makeReport({ status: "REVIEWED", authorId: OTHER }),
+    );
+    await expectCode(
+      service.review(ACTOR, "report-1", { outcome: "REVIEWED" }, "req-1"),
+      "REPORT_INVALID_TRANSITION",
+    );
+    // A draft never reaches a reviewer: it is refused as unreadable.
     repo.findById!.mockResolvedValue(
       makeReport({ status: "DRAFT", authorId: OTHER }),
     );
     await expectCode(
       service.review(ACTOR, "report-1", { outcome: "REVIEWED" }, "req-1"),
-      "REPORT_INVALID_TRANSITION",
+      "PERMISSION_DENIED",
     );
     expect(repo.review).not.toHaveBeenCalled();
   });

@@ -192,7 +192,8 @@ function ReportDetailPanel({
   focusVersion: number;
 }) {
   const [reviewNote, setReviewNote] = useState("");
-  const [submitTo, setSubmitTo] = useState("");
+  // null until the author picks; see `returnedBy` for the default.
+  const [submitTo, setSubmitTo] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isAuthor = report.authorId === currentUserId;
   // A report is reviewed by the person it was submitted to (or Super Admin).
@@ -203,12 +204,24 @@ function ReportDetailPanel({
     (report.reportToId
       ? report.reportToId === currentUserId || isSuperAdmin
       : isSuperAdmin);
+  // A returned report goes back to the reviewer who asked for changes,
+  // while they can still receive it; the author may pick someone else.
+  const returnedBy = report.reviews
+    .filter((review) => review.outcome === "CHANGES_REQUESTED")
+    .toSorted((a, b) =>
+      b.reviewedAt.localeCompare(a.reviewedAt),
+    )[0]?.reviewerId;
+  const pickedRecipient =
+    submitTo ??
+    (returnedBy && recipients.some((person) => person.id === returnedBy)
+      ? returnedBy
+      : "");
   const chosenRecipient =
     // Only a lone Super Admin (an Admin's only possible recipient) is chosen
     // for the author; everyone else must pick explicitly.
     recipients.length === 1 && recipients[0]?.role === "SUPER_ADMIN"
       ? (recipients[0]?.id ?? "")
-      : submitTo;
+      : pickedRecipient;
   const needsRecipient = !isSuperAdmin;
   const recipientReady = !needsRecipient || chosenRecipient !== "";
   const editable =
@@ -333,7 +346,7 @@ function ReportDetailPanel({
               <Label htmlFor="report-submit-to">Submit to</Label>
               <select
                 id="report-submit-to"
-                value={submitTo}
+                value={pickedRecipient}
                 onChange={(event) => setSubmitTo(event.target.value)}
                 disabled={busy}
                 className="border-input bg-background focus-visible:ring-ring h-9 w-full max-w-sm rounded-md border px-3 text-sm focus-visible:ring-2"

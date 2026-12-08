@@ -262,7 +262,9 @@ describe("report API", () => {
       overdueTasksNow: 1,
     });
     expect((await as(outsider, "get", path)).status).toBe(403);
-    expect((await as(manager, "get", path)).status).toBe(200);
+    // A draft is its author's alone: no scope, however wide, reads it.
+    expect((await as(manager, "get", path)).status).toBe(403);
+    expect((await as(reviewer, "get", path)).status).toBe(403);
 
     const incomplete = await as(member, "post", `${path}/submit`);
     expect(incomplete.status).toBe(400);
@@ -279,6 +281,8 @@ describe("report API", () => {
       reportToId: manager.id,
     });
     expect(body<ReportBody>(submitted).status).toBe("SUBMITTED");
+    // Submitted, it reaches the chosen reviewer.
+    expect((await as(manager, "get", path)).status).toBe(200);
     expect(
       (
         await as(outsider, "post", `${path}/reviews`).send({
@@ -302,6 +306,9 @@ describe("report API", () => {
       ).status,
     ).toBe(409);
 
+    // Returned, the report stays readable by its reviewer and editable by
+    // its author.
+    expect((await as(manager, "get", path)).status).toBe(200);
     expect(
       (
         await as(member, "patch", path).send({
@@ -309,6 +316,8 @@ describe("report API", () => {
         })
       ).status,
     ).toBe(200);
+    // Revising makes it a draft again, back in the author's hands only.
+    expect((await as(manager, "get", path)).status).toBe(403);
     expect(
       (
         await as(member, "post", `${path}/submit`).send({
@@ -316,6 +325,7 @@ describe("report API", () => {
         })
       ).status,
     ).toBe(200);
+    expect((await as(manager, "get", path)).status).toBe(200);
     expect(
       body<ReportBody>(
         await as(reviewer, "post", `${path}/reviews`).send({
@@ -695,12 +705,16 @@ describe("report API", () => {
     const scoped = body<Summary>(managed);
     expect(scoped.submitted.current).toBe(2);
     expect(scoped.onTimeRate.current).toBe(50);
+    // The member's draft stays out of the manager's counts.
     expect(scoped.pipeline).toEqual({
-      draft: 1,
+      draft: 0,
       awaitingReview: 1,
       approved: 1,
       returned: 0,
     });
+    // Its author still counts it.
+    const authored = body<Summary>(await as(member, "get", path));
+    expect(authored.pipeline.draft).toBe(1);
     expect(scoped.byDepartment).toEqual([
       expect.objectContaining({
         departmentId,
@@ -729,7 +743,8 @@ describe("report API", () => {
     const all = body<Listed>(
       await as(manager, "get", `/api/v1/reports?${range}&pageSize=1`),
     );
-    expect(all.total).toBe(3);
+    // Two submitted reports; the member's draft is not the manager's to see.
+    expect(all.total).toBe(2);
     expect(all.items).toHaveLength(1);
     const awaitingOrApproved = body<Listed>(
       await as(
@@ -755,7 +770,17 @@ describe("report API", () => {
         `/api/v1/reports?${range}&q=summary%202025-06-04`,
       ),
     );
-    expect(searched.items.map((item) => item.status)).toEqual(["DRAFT"]);
+    expect(searched.items).toEqual([]);
+    const searchedByAuthor = body<Listed>(
+      await as(
+        member,
+        "get",
+        `/api/v1/reports?${range}&q=summary%202025-06-04`,
+      ),
+    );
+    expect(searchedByAuthor.items.map((item) => item.status)).toEqual([
+      "DRAFT",
+    ]);
     const otherDepartment = body<Listed>(
       await as(
         manager,

@@ -399,6 +399,16 @@ describe("EVE-167 report verification", () => {
   });
 
   it("enforces self, department, and organization scope in detail and filtered lists", async () => {
+    // Scope applies to submitted reports; a draft is its author's alone.
+    await prisma.report.updateMany({
+      where: { id: { in: [dailyId, outsiderReportId] } },
+      data: {
+        status: "SUBMITTED",
+        submittedAt: new Date("2024-03-01T08:00:00.000Z"),
+      },
+    });
+    for (const viewer of [manager, reviewer])
+      expect((await as(viewer, "get", `${api}/${weeklyId}`)).status).toBe(403);
     const memberOther = await as(member, "get", `${api}/${outsiderReportId}`);
     const memberMissing = await as(
       member,
@@ -786,7 +796,7 @@ describe("EVE-167 report verification", () => {
         {} as never,
       );
       const small = await reports.list({
-        visibility: { organization: true },
+        visibility: { viewerId: member.id, organization: true },
         page: 1,
         pageSize: 1,
       });
@@ -797,7 +807,7 @@ describe("EVE-167 report verification", () => {
       expect(smallQueries).toBeLessThanOrEqual(9);
       statements.length = 0;
       const larger = await reports.list({
-        visibility: { organization: true },
+        visibility: { viewerId: member.id, organization: true },
         page: 1,
         pageSize: 25,
       });
