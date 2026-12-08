@@ -711,7 +711,7 @@ export function ReportsWorkspace({
         range={activeRange}
         audience={audience}
         currentUserId={currentUserId}
-        draftLinks={!embedded}
+        pageLinks={!embedded}
         authorNames={authorNames}
         departmentNames={departmentNames}
         workspaces={workspaces}

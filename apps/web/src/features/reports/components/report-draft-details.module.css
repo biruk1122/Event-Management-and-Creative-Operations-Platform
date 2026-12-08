@@ -74,36 +74,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-}
-
-.crumbs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 14px;
-  color: var(--d-muted);
-}
-
-.crumbs a {
-  color: var(--d-primary);
-  text-decoration: none;
-  font-weight: 500;
-}
-
-.crumbs a:hover {
-  color: var(--d-primary-hover);
-  text-decoration: underline;
-}
-
-.crumbCurrent {
-  color: var(--d-ink);
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .ghost {
@@ -1010,6 +982,52 @@
 .stepNameOpen {
   font-weight: 600;
   color: var(--d-ink-soft);
+}
+
+/* The author's submitted report: the strip's icon and the review notes */
+.readyIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 99px;
+  background: var(--d-card);
+  color: var(--p-ready-head);
+}
+
+.readyDone .readyIcon {
+  color: var(--p-good-head);
+}
+
+.reviewList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.reviewItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reviewItem + .reviewItem {
+  padding-top: 14px;
+  border-top: 1px solid var(--d-line);
+}
+
+.reviewNote {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Notices and states */

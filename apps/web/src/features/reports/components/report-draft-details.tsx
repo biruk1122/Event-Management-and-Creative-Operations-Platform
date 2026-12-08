@@ -1,15 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Building2,
   CalendarDays,
-  ChevronRight,
+  CheckCircle2,
   Clock,
+  Eye,
   Code,
   Download,
   FileText,
@@ -18,6 +18,7 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  RotateCcw,
   Send,
   X,
 } from "lucide-react";
@@ -31,7 +32,6 @@ import {
 import {
   accessKey,
   type CurrentAccess,
-  useCurrentAccess,
 } from "@/features/auth/api/access-queries";
 
 import {
@@ -62,6 +62,22 @@ import {
 } from "./report-draft-form";
 import draftStyles from "./report-draft-form.module.css";
 import styles from "./report-draft-details.module.css";
+import reviewStyles from "./report-review-details.module.css";
+import {
+  cx,
+  date,
+  days,
+  fileSize,
+  Frame,
+  lower,
+  messageOf,
+  periodText,
+  sectionText,
+  dayText,
+  submittedText,
+  SECTION_TONES as TONES,
+  State,
+} from "./report-details-shared";
 import { ReportRecipientPicker, useRecipientChoice } from "./report-recipient";
 
 type Notice = { kind: "success" | "error"; message: string };
@@ -112,156 +128,15 @@ const SECTION_EMPTY: Partial<
   },
 };
 
-const TONES: Record<string, string | undefined> = {
-  iconAmber: styles.toneAmber,
-  iconBlue: styles.toneBlue,
-  iconGreen: styles.toneGreen,
-  iconPlum: styles.tonePlum,
-};
-
 const RING = 2 * Math.PI * 16;
-
-function cx(...names: (string | false | null | undefined)[]) {
-  return names.filter(Boolean).join(" ");
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error
-    ? error.message
-    : "The report request failed. Try again.";
-}
-
-function date(ymd: string, options: Intl.DateTimeFormatOptions) {
-  return new Date(`${ymd}T00:00:00.000Z`).toLocaleDateString("en-US", {
-    ...options,
-    timeZone: "UTC",
-  });
-}
-
-function days(start: string, end: string): number {
-  return (
-    Math.round(
-      (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) /
-        86_400_000,
-    ) + 1
-  );
-}
-
-/** "Thursday, December 3, 2026", or "Dec 1 – Dec 7, 2026" for a span. */
-function periodText(start: string, end: string, month: "long" | "short") {
-  if (start === end)
-    return date(start, {
-      weekday: "long",
-      month,
-      day: "numeric",
-      year: "numeric",
-    });
-  const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  return `${date(start, {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  })} – ${date(end, { month: "short", day: "numeric", year: "numeric" })}`;
-}
 
 function joinWords(items: readonly string[]): string {
   if (items.length <= 1) return items[0] ?? "";
   return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
-/** A narrative section's text, trimmed; empty when not written. */
-function sectionText(report: ReportDetail, key: SectionKey): string {
-  const value = report[key];
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function lower(label: string): string {
-  return label.charAt(0).toLowerCase() + label.slice(1);
-}
-
-function fileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1_048_576).toFixed(1)} MB`;
-}
-
-/** The draft details page: checks the session, then loads the draft. */
-export function ReportDraftDetailsScreen({ reportId }: { reportId: string }) {
-  const access = useCurrentAccess();
-  const next = encodeURIComponent(`/reports/${reportId}`);
-
-  if (access.isPending)
-    return (
-      <Frame>
-        <p role="status">Checking report permissions…</p>
-      </Frame>
-    );
-  if (access.isError)
-    return (
-      <Frame>
-        <State title="We couldn't check your permissions" alert>
-          <p className={styles.stateText}>{access.error.message}</p>
-          <button
-            type="button"
-            className={styles.ghost}
-            onClick={() => void access.refetch()}
-          >
-            Check permissions again
-          </button>
-        </State>
-      </Frame>
-    );
-  if (access.data === null)
-    return (
-      <Frame>
-        <State title="Your session expired" alert>
-          <p className={styles.stateText}>Sign in to open this report.</p>
-          <Link href={`/login?next=${next}`} className={styles.ghost}>
-            Sign in
-          </Link>
-        </State>
-      </Frame>
-    );
-  if (!reportAbilities(access.data).canRead)
-    return (
-      <Frame>
-        <State title="You do not have access to reports" alert />
-      </Frame>
-    );
-  return (
-    <ReportDraftDetails
-      key={reportKeys(access.data).all.join(":")}
-      access={access.data}
-      reportId={reportId}
-    />
-  );
-}
-
-function Frame({ children }: { children: ReactNode }) {
-  return (
-    <div className={cx(draftStyles.root, styles.page)}>
-      <div className={styles.inner}>{children}</div>
-    </div>
-  );
-}
-
-function State({
-  title,
-  alert = false,
-  children,
-}: {
-  title: string;
-  alert?: boolean;
-  children?: ReactNode;
-}) {
-  return (
-    <section role={alert ? "alert" : undefined} className={styles.state}>
-      <h1 className={styles.stateTitle}>{title}</h1>
-      {children}
-    </section>
-  );
-}
-
+/** The author's own report, full-page: a draft to finish and submit, or a
+ * submitted report to follow through review (and revise when it comes back). */
 export function ReportDraftDetails({
   access,
   reportId,
@@ -269,7 +144,6 @@ export function ReportDraftDetails({
   access: CurrentAccess;
   reportId: string;
 }) {
-  const router = useRouter();
   const client = useQueryClient();
   const keys = reportKeys(access);
   const abilities = reportAbilities(access);
@@ -284,7 +158,6 @@ export function ReportDraftDetails({
   const draftRef = useRef<ReportDraftFormHandle>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const requestInFlight = useRef(false);
-  const leaving = useRef(false);
 
   const detailQuery = useQuery({
     queryKey: keys.detail(reportId),
@@ -293,12 +166,12 @@ export function ReportDraftDetails({
     refetchOnWindowFocus: true,
   });
   const report = detailQuery.data;
-  const isMyDraft =
-    report?.status === "DRAFT" && report.authorId === access.userId;
+  const isMine = report?.authorId === access.userId;
+  const isMyDraft = isMine && report?.status === "DRAFT";
   const filesQuery = useQuery({
     queryKey: keys.files(reportId),
     queryFn: ({ signal }) => listReportFiles(reportId, signal),
-    enabled: isMyDraft,
+    enabled: isMine,
     retry: false,
   });
   // The same recipient list the Reports page offers.
@@ -331,13 +204,13 @@ export function ReportDraftDetails({
         },
         signal,
       ),
-    enabled: access.role === "ADMIN" && isMyDraft && editing !== null,
+    enabled: access.role === "ADMIN" && isMine && editing !== null,
     retry: false,
   });
   const exportQuery = useQuery({
     queryKey: [...keys.all, "export", reportId],
     queryFn: () => exportReport(reportId),
-    enabled: jsonOpen && isMyDraft,
+    enabled: jsonOpen && isMine,
     retry: false,
   });
 
@@ -355,16 +228,6 @@ export function ReportDraftDetails({
     mutations.update.isPending ||
     mutations.upload.isPending ||
     mutations.submit.isPending;
-
-  // Only the author's draft opens here; any other report the caller may
-  // read opens on the Reports page, as before.
-  useEffect(() => {
-    if (!report || leaving.current) return;
-    if (report.status !== "DRAFT" || report.authorId !== access.userId) {
-      leaving.current = true;
-      router.replace(`/reports?report=${encodeURIComponent(report.id)}`);
-    }
-  }, [report, access.userId, router]);
 
   useEffect(() => {
     const error = detailQuery.error;
@@ -394,12 +257,17 @@ export function ReportDraftDetails({
     const unavailable = status === 400 || status === 403 || status === 404;
     return (
       <Frame>
-        <Crumbs current={unavailable ? "Report unavailable" : "Report"} />
+        <div className={styles.topBar}>
+          <Link href="/reports" className={styles.ghost}>
+            <X aria-hidden="true" size={16} />
+            Close
+          </Link>
+        </div>
         {unavailable ? (
           <State title="This report isn't available" alert>
             <p className={styles.stateText}>
-              It may have been removed, or it belongs to someone else. Drafts
-              are visible only to their author.
+              It may have been removed, or it wasn&apos;t sent to you. A draft
+              is visible only to its author.
             </p>
             <Link href="/reports" className={styles.ghost}>
               Back to reports
@@ -421,7 +289,7 @@ export function ReportDraftDetails({
     );
   }
 
-  if (!isMyDraft)
+  if (!isMine)
     return (
       <Frame>
         <p role="status">Opening report…</p>
@@ -429,6 +297,9 @@ export function ReportDraftDetails({
     );
 
   const draft: ReportDetail = detailQuery.data;
+  const isDraft = draft.status === "DRAFT";
+  const returned = draft.status === "CHANGES_REQUESTED";
+  const approved = draft.status === "REVIEWED";
   const fields = NARRATIVE_FIELDS[draft.type];
   const missing = fields.filter(({ key }) => !sectionText(draft, key));
   const filledCount = fields.length - missing.length;
@@ -439,7 +310,9 @@ export function ReportDraftDetails({
     choice.ready &&
     !recipientsQuery.isPending;
   // Super Admin writes no reports, so an old draft of theirs is read-only.
-  const canEdit = abilities.canCreate;
+  // A report sent back for changes is revised the same way: saving it turns
+  // it into a draft again.
+  const canEdit = abilities.canCreate && (isDraft || returned);
   const files = filesQuery.data ?? [];
   const department = !draft.departmentId
     ? null
@@ -448,6 +321,64 @@ export function ReportDraftDetails({
       : "Your department";
   const periodDays = days(draft.periodStart, draft.periodEnd);
   const reviewCount = draft.reviews.length;
+  const reviews = draft.reviews.toSorted((a, b) =>
+    b.reviewedAt.localeCompare(a.reviewedAt),
+  );
+  const latest = reviews[0];
+  const sentTo = draft.reportTo ? reportPersonName(draft.reportTo) : null;
+  const reviewerName = (reviewerId: string) =>
+    reviewerId === draft.reportToId && sentTo ? sentTo : "Your reviewer";
+  const steps: {
+    name: string;
+    sub: string;
+    done: boolean;
+    current: boolean;
+  }[] = [
+    {
+      name: "Draft",
+      sub: isDraft ? "You're here · saved privately" : "Written by you",
+      done: true,
+      current: isDraft,
+    },
+    {
+      name: "Submitted",
+      sub: isDraft
+        ? "Sent to a reviewer"
+        : `${sentTo ? `Sent to ${sentTo}` : "Sent for review"}${
+            draft.submittedAt ? ` · ${dayText(draft.submittedAt)}` : ""
+          }`,
+      done: !isDraft,
+      current: draft.status === "SUBMITTED",
+    },
+    {
+      name: approved ? "Approved" : returned ? "Changes requested" : "Reviewed",
+      sub:
+        (approved || returned) && latest
+          ? `${reviewerName(latest.reviewerId)} · ${dayText(latest.reviewedAt)}`
+          : draft.status === "UNDER_REVIEW"
+            ? "Being reviewed now"
+            : reviewCount === 0
+              ? "No reviews yet"
+              : `${reviewCount} earlier review${reviewCount === 1 ? "" : "s"}`,
+      done: approved || returned,
+      current: approved || returned || draft.status === "UNDER_REVIEW",
+    },
+  ];
+  const status = approved
+    ? { label: "Approved", chip: reviewStyles.chipOk, bar: reviewStyles.barOk }
+    : returned
+      ? {
+          label: "Changes requested",
+          chip: reviewStyles.chipBack,
+          bar: reviewStyles.barBack,
+        }
+      : isDraft
+        ? { label: STATUS_LABELS.DRAFT, chip: styles.chip, bar: "" }
+        : {
+            label: STATUS_LABELS[draft.status],
+            chip: reviewStyles.chipAwait,
+            bar: reviewStyles.barAwait,
+          };
   const json = exportQuery.data
     ? JSON.stringify(exportQuery.data, null, 2)
     : "";
@@ -504,9 +435,13 @@ export function ReportDraftDetails({
         id: draft.id,
         ...(choice.chosen ? { reportToId: choice.chosen } : {}),
       });
-      // Submitted reports live on the Reports page, opened on this one.
-      leaving.current = true;
-      router.replace(`/reports?report=${encodeURIComponent(draft.id)}`);
+      // The page stays open and shows the report as submitted.
+      setNotice({
+        kind: "success",
+        message: recipientName
+          ? `Report submitted to ${recipientName}.`
+          : "Report submitted for review.",
+      });
     } catch (error) {
       setNotice({ kind: "error", message: messageOf(error) });
     } finally {
@@ -514,49 +449,79 @@ export function ReportDraftDetails({
     }
   }
 
-  const readiness = !complete
-    ? {
-        done: false,
-        head: `${missing.length} section${missing.length === 1 ? "" : "s"} left before you can submit`,
-        sub: `Add ${joinWords(missing.map(({ label }) => lower(label)))}. Your draft is saved and private.`,
-      }
-    : !abilities.canSubmit
+  const readiness = !isDraft
+    ? approved
+      ? {
+          done: true,
+          head: latest
+            ? `Approved by ${reviewerName(latest.reviewerId)}`
+            : "Approved",
+          sub: latest?.note?.trim() || "No comment was left with the approval.",
+        }
+      : returned
+        ? {
+            done: false,
+            head: latest
+              ? `${reviewerName(latest.reviewerId)} asked for changes`
+              : "Changes requested",
+            sub:
+              latest?.note?.trim() ||
+              "Revise the report, then submit it again.",
+          }
+        : {
+            done: false,
+            head:
+              draft.status === "UNDER_REVIEW"
+                ? `${sentTo ?? "Your reviewer"} is reviewing your report`
+                : sentTo
+                  ? `Sent to ${sentTo}`
+                  : "Submitted for review",
+            sub: draft.submittedAt
+              ? `Submitted ${submittedText(draft.submittedAt)}. You'll be notified when it's reviewed.`
+              : "You'll be notified when it's reviewed.",
+          }
+    : !complete
       ? {
           done: false,
-          head: "Every section is filled",
-          sub: "Your role can't submit reports. Your draft is saved and private.",
+          head: `${missing.length} section${missing.length === 1 ? "" : "s"} left before you can submit`,
+          sub: `Add ${joinWords(missing.map(({ label }) => lower(label)))}. Your draft is saved and private.`,
         }
-      : recipientsQuery.isPending
+      : !abilities.canSubmit
         ? {
             done: false,
             head: "Every section is filled",
-            sub: "Checking who receives this report…",
+            sub: "Your role can't submit reports. Your draft is saved and private.",
           }
-        : !choice.ready
-          ? recipients.length === 0
-            ? {
-                done: false,
-                head: "No one can receive this report yet",
-                sub: "Ask Super Admin to make sure an active Admin exists. Your draft is saved and private.",
-              }
+        : recipientsQuery.isPending
+          ? {
+              done: false,
+              head: "Every section is filled",
+              sub: "Checking who receives this report…",
+            }
+          : !choice.ready
+            ? recipients.length === 0
+              ? {
+                  done: false,
+                  head: "No one can receive this report yet",
+                  sub: "Ask Super Admin to make sure an active Admin exists. Your draft is saved and private.",
+                }
+              : {
+                  done: false,
+                  head: "Choose who receives this report",
+                  sub: "Every section is filled. Pick a recipient, then submit for review.",
+                }
             : {
-                done: false,
-                head: "Choose who receives this report",
-                sub: "Every section is filled. Pick a recipient, then submit for review.",
-              }
-          : {
-              done: true,
-              head: "Ready to submit",
-              sub: recipientName
-                ? `Every section is filled. It will be sent to ${recipientName} for review.`
-                : "Every section is filled. Submit it for review when you're ready.",
-            };
+                done: true,
+                head: "Ready to submit",
+                sub: recipientName
+                  ? `Every section is filled. It will be sent to ${recipientName} for review.`
+                  : "Every section is filled. Submit it for review when you're ready.",
+              };
 
   return (
-    <div className={cx(draftStyles.root, styles.page)}>
+    <div className={cx(draftStyles.root, styles.page, reviewStyles.page)}>
       <div className={styles.inner} aria-busy={busy}>
         <div className={styles.topBar}>
-          <Crumbs current={draft.title} />
           <Link href="/reports" className={styles.ghost}>
             <X aria-hidden="true" size={16} />
             Close
@@ -575,13 +540,17 @@ export function ReportDraftDetails({
         ) : null}
 
         <section aria-labelledby="draft-title" className={styles.hero}>
-          <div className={styles.heroBar} />
+          <div
+            className={
+              isDraft ? styles.heroBar : cx(reviewStyles.bar, status.bar)
+            }
+          />
           <div className={styles.heroBody}>
             <div className={styles.heroMain}>
               <div className={styles.chips}>
-                <span className={styles.chip}>
+                <span className={status.chip}>
                   <span aria-hidden="true" className={styles.dot} />
-                  {STATUS_LABELS[draft.status]}
+                  {status.label}
                 </span>
                 <span className={styles.chipPlain}>
                   <Clock aria-hidden="true" size={13} />
@@ -646,11 +615,18 @@ export function ReportDraftDetails({
                     if (!busy) openEditor("all");
                   }}
                 >
-                  <Pencil aria-hidden="true" size={17} />
-                  Continue editing
+                  {isDraft ? (
+                    <Pencil aria-hidden="true" size={17} />
+                  ) : (
+                    <RotateCcw aria-hidden="true" size={17} />
+                  )}
+                  {isDraft ? "Continue editing" : "Revise report"}
                 </button>
               ) : null}
-              {abilities.canSubmit && complete && choice.needsRecipient ? (
+              {isDraft &&
+              abilities.canSubmit &&
+              complete &&
+              choice.needsRecipient ? (
                 <div className={styles.recipient}>
                   <ReportRecipientPicker
                     recipients={recipients}
@@ -664,7 +640,7 @@ export function ReportDraftDetails({
                   />
                 </div>
               ) : null}
-              {abilities.canSubmit ? (
+              {isDraft && abilities.canSubmit ? (
                 canSubmitNow ? (
                   <button
                     type="button"
@@ -719,52 +695,66 @@ export function ReportDraftDetails({
             className={cx(styles.ready, readiness.done && styles.readyDone)}
           >
             <div className={styles.readyLead}>
-              <svg
-                role="img"
-                aria-label={`${filledCount} of ${fields.length} sections complete`}
-                width="40"
-                height="40"
-                viewBox="0 0 40 40"
-                style={{ flex: "none" }}
-              >
-                <circle
-                  cx="20"
-                  cy="20"
-                  r="16"
-                  fill="none"
-                  strokeWidth="5"
-                  className={styles.ringTrack}
-                />
-                {filledCount > 0 ? (
+              {isDraft ? (
+                <svg
+                  role="img"
+                  aria-label={`${filledCount} of ${fields.length} sections complete`}
+                  width="40"
+                  height="40"
+                  viewBox="0 0 40 40"
+                  style={{ flex: "none" }}
+                >
                   <circle
                     cx="20"
                     cy="20"
                     r="16"
                     fill="none"
                     strokeWidth="5"
-                    strokeLinecap="round"
-                    strokeDasharray={`${(filledCount / fields.length) * RING} ${RING}`}
-                    transform="rotate(-90 20 20)"
-                    className={styles.ringFill}
+                    className={styles.ringTrack}
                   />
-                ) : null}
-                <text
-                  x="20"
-                  y="25"
-                  textAnchor="middle"
-                  fontSize="13"
-                  fontWeight="600"
-                  className={styles.ringNum}
-                >
-                  {filledCount}/{fields.length}
-                </text>
-              </svg>
+                  {filledCount > 0 ? (
+                    <circle
+                      cx="20"
+                      cy="20"
+                      r="16"
+                      fill="none"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={`${(filledCount / fields.length) * RING} ${RING}`}
+                      transform="rotate(-90 20 20)"
+                      className={styles.ringFill}
+                    />
+                  ) : null}
+                  <text
+                    x="20"
+                    y="25"
+                    textAnchor="middle"
+                    fontSize="13"
+                    fontWeight="600"
+                    className={styles.ringNum}
+                  >
+                    {filledCount}/{fields.length}
+                  </text>
+                </svg>
+              ) : (
+                <span aria-hidden="true" className={styles.readyIcon}>
+                  {approved ? (
+                    <CheckCircle2 size={22} />
+                  ) : returned ? (
+                    <RotateCcw size={20} />
+                  ) : draft.status === "UNDER_REVIEW" ? (
+                    <Eye size={20} />
+                  ) : (
+                    <Send size={19} />
+                  )}
+                </span>
+              )}
               <div className={styles.readyText}>
                 <span className={styles.readyHead}>{readiness.head}</span>
                 <span className={styles.readySub}>{readiness.sub}</span>
               </div>
             </div>
-            {!complete ? (
+            {isDraft && !complete ? (
               <a href="#sections" className={styles.link}>
                 Go to sections
                 <ArrowRight aria-hidden="true" size={14} />
@@ -831,7 +821,7 @@ export function ReportDraftDetails({
                     Report sections
                   </h2>
                   <span className={styles.cardSub}>
-                    Required before submitting
+                    {isDraft ? "Required before submitting" : "As submitted"}
                   </span>
                 </div>
                 <div className={styles.progress}>
@@ -888,7 +878,9 @@ export function ReportDraftDetails({
                       ) : (
                         <div className={styles.empty}>
                           <span className={styles.emptyText}>
-                            Nothing written yet. {empty.hint}
+                            {canEdit
+                              ? `Nothing written yet. ${empty.hint}`
+                              : "Nothing was written for this section."}
                           </span>
                           {canEdit ? (
                             <button
@@ -942,7 +934,9 @@ export function ReportDraftDetails({
                         : "No files attached"}
                     </span>
                     <span className={styles.fileSub}>
-                      Add supporting files from the editor.
+                      {canEdit
+                        ? "Add supporting files from the editor."
+                        : "None were attached."}
                     </span>
                   </div>
                 </div>
@@ -998,14 +992,18 @@ export function ReportDraftDetails({
                 </div>
                 <div>
                   <dt>Status</dt>
-                  <dd className={styles.accent}>
-                    {STATUS_LABELS[draft.status]}
-                  </dd>
+                  <dd className={styles.accent}>{status.label}</dd>
                 </div>
                 <div>
                   <dt>Author</dt>
                   <dd>You</dd>
                 </div>
+                {sentTo ? (
+                  <div>
+                    <dt>Sent to</dt>
+                    <dd>{sentTo}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>Department</dt>
                   <dd>{department ?? "None"}</dd>
@@ -1030,43 +1028,59 @@ export function ReportDraftDetails({
                 Review progress
               </h2>
               <ol className={styles.steps}>
-                <li className={styles.step}>
-                  <div aria-hidden="true" className={styles.stepRail}>
-                    <span className={styles.stepDot} />
-                    <span className={styles.stepLine} />
-                  </div>
-                  <div className={styles.stepText} aria-current="step">
-                    <span className={styles.stepName}>Draft</span>
-                    <span className={styles.fileSub}>
-                      You&apos;re here · saved privately
-                    </span>
-                  </div>
-                </li>
-                <li className={styles.step}>
-                  <div aria-hidden="true" className={styles.stepRail}>
-                    <span className={styles.stepOpen} />
-                    <span className={styles.stepLine} />
-                  </div>
-                  <div className={styles.stepText}>
-                    <span className={styles.stepNameOpen}>Submitted</span>
-                    <span className={styles.fileSub}>Sent to a reviewer</span>
-                  </div>
-                </li>
-                <li className={styles.step}>
-                  <div aria-hidden="true" className={styles.stepRail}>
-                    <span className={styles.stepOpen} />
-                  </div>
-                  <div className={styles.stepText}>
-                    <span className={styles.stepNameOpen}>Reviewed</span>
-                    <span className={styles.fileSub}>
-                      {reviewCount === 0
-                        ? "No reviews yet"
-                        : `${reviewCount} earlier review${reviewCount === 1 ? "" : "s"}`}
-                    </span>
-                  </div>
-                </li>
+                {steps.map((step, index) => (
+                  <li key={step.name} className={styles.step}>
+                    <div aria-hidden="true" className={styles.stepRail}>
+                      <span
+                        className={step.done ? styles.stepDot : styles.stepOpen}
+                      />
+                      {index < steps.length - 1 ? (
+                        <span className={styles.stepLine} />
+                      ) : null}
+                    </div>
+                    <div
+                      className={styles.stepText}
+                      aria-current={step.current ? "step" : undefined}
+                    >
+                      <span
+                        className={
+                          step.done ? styles.stepName : styles.stepNameOpen
+                        }
+                      >
+                        {step.name}
+                      </span>
+                      <span className={styles.fileSub}>{step.sub}</span>
+                    </div>
+                  </li>
+                ))}
               </ol>
             </section>
+
+            {reviews.length > 0 ? (
+              <section aria-labelledby="draft-reviews" className={styles.card}>
+                <h2 id="draft-reviews" className={styles.cardTitle}>
+                  Review notes
+                </h2>
+                <ul className={styles.reviewList}>
+                  {reviews.map((review) => (
+                    <li key={review.id} className={styles.reviewItem}>
+                      <span className={styles.fileName}>
+                        {review.outcome === "REVIEWED"
+                          ? "Approved"
+                          : "Changes requested"}{" "}
+                        · {reviewerName(review.reviewerId)}
+                      </span>
+                      <span className={styles.fileSub}>
+                        {dayText(review.reviewedAt)}
+                      </span>
+                      {review.note?.trim() ? (
+                        <p className={styles.reviewNote}>{review.note}</p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
           </aside>
         </div>
       </div>
@@ -1133,17 +1147,5 @@ export function ReportDraftDetails({
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function Crumbs({ current }: { current: string }) {
-  return (
-    <nav aria-label="Breadcrumb" className={styles.crumbs}>
-      <Link href="/reports">Reports</Link>
-      <ChevronRight aria-hidden="true" size={14} />
-      <span aria-current="page" className={styles.crumbCurrent}>
-        {current}
-      </span>
-    </nav>
   );
 }

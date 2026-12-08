@@ -17,9 +17,10 @@ vi.mock("@/lib/api/browser", () => ({
   browserApi: { GET: get, POST: post, PATCH: patch },
 }));
 // The page's query string, as a notification link would set it.
-const nav = vi.hoisted(() => ({ search: "" }));
+const nav = vi.hoisted(() => ({ search: "", push: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(nav.search),
+  useRouter: () => ({ push: nav.push }),
 }));
 
 const now = "2024-03-04T10:00:00.000Z";
@@ -141,19 +142,22 @@ const defaultGet = async (path: string, options?: GetOptions) => {
 beforeEach(() => {
   vi.resetAllMocks();
   nav.search = "";
+  nav.push.mockReset();
   total = 1;
   get.mockImplementation(defaultGet);
   post.mockResolvedValue(ok(report({ status: "DRAFT" }), 201));
   patch.mockResolvedValue(ok(report({ status: "DRAFT" })));
 });
 
-function setup(currentAccess = access()) {
+/** `embedded`: inside a workspace tab, where a report opens in the inline
+ * panel. On the Reports page itself a report opens full-page instead. */
+function setup(currentAccess = access(), embedded = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <ReportsManager access={currentAccess} />
+      <ReportsManager access={currentAccess} embedded={embedded} />
     </QueryClientProvider>,
   );
   return client;
@@ -163,7 +167,7 @@ describe("ReportsManager", () => {
   it("uses server-filtered pages and refreshes detail independently", async () => {
     const user = userEvent.setup();
     total = 12;
-    setup();
+    setup(access(), true);
     expect(await screen.findByText("12 reports")).toBeVisible();
     // The list opens on every readable report: no date range is sent.
     const firstList = get.mock.calls.find(
@@ -247,7 +251,7 @@ describe("ReportsManager", () => {
           ? defaultGet(path, options)
           : fail("PERMISSION_DENIED", 403),
     );
-    setup();
+    setup(access(), true);
     await screen.findByText("1 report");
     await user.click(
       screen.getAllByRole("button", { name: /Weekly production/ })[0]!,
@@ -288,6 +292,8 @@ describe("ReportsManager", () => {
       "role",
       "status",
     );
+    // The saved draft opens full-page at its own address.
+    expect(nav.push).toHaveBeenCalledWith("/reports?report=report-1");
     await waitFor(() =>
       expect(
         screen.queryByRole("heading", { name: "New report draft" }),
@@ -368,18 +374,21 @@ describe("ReportsManager", () => {
 
   it("reviews only with a review grant and reconciles the list and detail", async () => {
     const user = userEvent.setup();
-    setup({
-      userId: "reviewer-1",
-      role: "SUPER_ADMIN",
-      grants: [
-        { permissionKey: "report.read", scope: "ORGANIZATION" },
-        { permissionKey: "report.review", scope: "ORGANIZATION" },
-      ],
-    } as CurrentAccess);
-    await screen.findByText("1 report");
-    await user.click(
-      screen.getAllByRole("button", { name: /Weekly production/ })[0]!,
+    // Inside a workspace tab a linked report (`?report=`) opens in the
+    // inline detail panel.
+    nav.search = "report=report-1";
+    setup(
+      {
+        userId: "reviewer-1",
+        role: "SUPER_ADMIN",
+        grants: [
+          { permissionKey: "report.read", scope: "ORGANIZATION" },
+          { permissionKey: "report.review", scope: "ORGANIZATION" },
+        ],
+      } as CurrentAccess,
+      true,
     );
+    await screen.findByText("1 report");
     await screen.findByRole("button", { name: "Mark reviewed" });
     post.mockResolvedValueOnce(ok(report({ status: "REVIEWED" })));
     await user.click(screen.getByRole("button", { name: "Mark reviewed" }));
@@ -436,14 +445,11 @@ describe("ReportsManager", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => undefined);
     try {
-      // The listing sends the author to the draft's own page; a direct link
-      // (`?report=`) still opens the inline detail panel.
+      // Inside a workspace tab a linked report (`?report=`) opens in the
+      // inline detail panel.
       nav.search = "report=report-1";
-      setup(access("report.submit"));
+      setup(access("report.submit"), true);
       await screen.findByText("1 report");
-      expect(
-        screen.getByRole("link", { name: "Weekly production" }),
-      ).toHaveAttribute("href", "/reports/report-1");
       // The author must choose the recipient; none is pre-selected.
       await user.selectOptions(
         await screen.findByLabelText("Submit to"),
@@ -526,8 +532,8 @@ describe("ReportsManager", () => {
       "Some directory or workspace choices are unavailable",
     );
     expect(
-      screen.getByRole("button", { name: "Weekly production" }),
-    ).toBeVisible();
+      screen.getByRole("link", { name: "Weekly production" }),
+    ).toHaveAttribute("href", "/reports?report=report-1");
     expect(
       screen.getByRole("button", {
         name: "More actions for Weekly production",
@@ -537,18 +543,21 @@ describe("ReportsManager", () => {
 
   it("prevents duplicate reviews and retains focus and notes while a request is pending", async () => {
     const user = userEvent.setup();
-    setup({
-      userId: "reviewer-1",
-      role: "SUPER_ADMIN",
-      grants: [
-        { permissionKey: "report.read", scope: "ORGANIZATION" },
-        { permissionKey: "report.review", scope: "ORGANIZATION" },
-      ],
-    } as CurrentAccess);
-    await screen.findByText("1 report");
-    await user.click(
-      screen.getAllByRole("button", { name: /Weekly production/ })[0]!,
+    // Inside a workspace tab a linked report (`?report=`) opens in the
+    // inline detail panel.
+    nav.search = "report=report-1";
+    setup(
+      {
+        userId: "reviewer-1",
+        role: "SUPER_ADMIN",
+        grants: [
+          { permissionKey: "report.read", scope: "ORGANIZATION" },
+          { permissionKey: "report.review", scope: "ORGANIZATION" },
+        ],
+      } as CurrentAccess,
+      true,
     );
+    await screen.findByText("1 report");
     const button = await screen.findByRole("button", { name: "Mark reviewed" });
     await user.type(
       screen.getByLabelText("Review note (optional)"),

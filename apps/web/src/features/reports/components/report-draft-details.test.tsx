@@ -8,17 +8,13 @@ import type { CurrentAccess } from "@/features/auth/api/access-queries";
 import type { ReportDetail } from "../lib/report-presentation";
 import { ReportDraftDetails } from "./report-draft-details";
 
-const { get, post, patch, replace } = vi.hoisted(() => ({
+const { get, post, patch } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
-  replace: vi.fn(),
 }));
 vi.mock("@/lib/api/browser", () => ({
   browserApi: { GET: get, POST: post, PATCH: patch },
-}));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace, push: vi.fn() }),
 }));
 
 const now = "2026-12-03T08:00:00.000Z";
@@ -101,6 +97,15 @@ const manager = {
   lastName: "Manager",
   role: "DEPARTMENT_MANAGER",
 };
+const sentToManager = {
+  reportToId: manager.id,
+  reportTo: {
+    id: manager.id,
+    email: manager.email,
+    firstName: manager.firstName,
+    lastName: manager.lastName,
+  },
+};
 
 let current: ReportDetail;
 beforeEach(() => {
@@ -124,7 +129,7 @@ beforeEach(() => {
   );
   post.mockImplementation(async (path: string) => {
     if (path === "/api/v1/reports/{id}/submit") {
-      current = { ...current, status: "SUBMITTED", reportToId: "manager-1" };
+      current = { ...current, status: "SUBMITTED", ...sentToManager };
       return ok(current);
     }
     return ok({});
@@ -151,9 +156,8 @@ describe("ReportDraftDetails", () => {
         name: "Smoke test report",
       }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("navigation", { name: "Breadcrumb" }),
-    ).toHaveTextContent("Reports");
+    // No breadcrumbs: the page closes back to Reports.
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(screen.getByRole("link", { name: "Close" })).toHaveAttribute(
       "href",
       "/reports",
@@ -254,7 +258,7 @@ describe("ReportDraftDetails", () => {
     );
   });
 
-  it("submits a complete draft to the chosen recipient, then opens it on Reports", async () => {
+  it("submits a complete draft to the chosen recipient, then shows it as sent", async () => {
     const user = userEvent.setup();
     current = draftOf({
       problemsEncountered: "Rain delay",
@@ -280,10 +284,22 @@ describe("ReportDraftDetails", () => {
         }),
       ),
     );
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("/reports?report=report-1"),
-    );
-    expect(replace).toHaveBeenCalledOnce();
+    // The same page now follows the report through review.
+    expect(
+      await screen.findByText("Report submitted to Morgan Manager."),
+    ).toHaveAttribute("role", "status");
+    // In the status strip and on the review progress.
+    expect(
+      await screen.findAllByText("Sent to Morgan Manager", {
+        selector: "span",
+      }),
+    ).not.toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Submit for review" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Continue editing" }),
+    ).toBeNull();
   });
 
   it("shows a submit failure and keeps the draft open", async () => {
@@ -300,7 +316,9 @@ describe("ReportDraftDetails", () => {
     );
     await user.click(screen.getByRole("button", { name: "Submit for review" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(replace).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Submit for review" }),
+    ).toBeInTheDocument();
   });
 
   it("blocks a draft the caller may not read", async () => {
@@ -327,23 +345,97 @@ describe("ReportDraftDetails", () => {
     );
   });
 
-  it("sends a report that is no longer a draft to the Reports page", async () => {
-    current = draftOf({ status: "SUBMITTED" });
+  it("shows the author's submitted report read-only", async () => {
+    current = draftOf({
+      status: "SUBMITTED",
+      submittedAt: now,
+      problemsEncountered: "Rain delay",
+      nextDayPlan: "Reshoot",
+      ...sentToManager,
+    });
     setup();
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("/reports?report=report-1"),
-    );
     expect(
-      screen.queryByRole("button", { name: "Continue editing" }),
-    ).toBeNull();
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Smoke test report",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Sent to Morgan Manager", { selector: "span" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/You'll be notified when it's reviewed/),
+    ).toBeVisible();
+    expect(screen.getByText("As submitted")).toBeInTheDocument();
+    for (const name of [
+      "Continue editing",
+      "Revise report",
+      "Submit for review",
+    ])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Export JSON" }),
+    ).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalledWith(
+      "/api/v1/reports/eligible-recipients",
+      expect.anything(),
+    );
   });
 
-  it("sends someone else's report to the Reports page", async () => {
-    current = draftOf({ authorId: "someone-else", status: "SUBMITTED" });
+  it("shows a returned report's note and lets the author revise it", async () => {
+    const user = userEvent.setup();
+    current = draftOf({
+      status: "CHANGES_REQUESTED",
+      submittedAt: now,
+      problemsEncountered: "Rain delay",
+      nextDayPlan: "Reshoot",
+      ...sentToManager,
+      reviews: [
+        {
+          id: "review-1",
+          note: "Add the budget numbers.",
+          outcome: "CHANGES_REQUESTED",
+          reviewedAt: now,
+          reviewerId: manager.id,
+        },
+      ],
+    });
     setup();
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("/reports?report=report-1"),
+    expect(
+      await screen.findByText("Morgan Manager asked for changes"),
+    ).toBeInTheDocument();
+    // In the status strip and in the review notes.
+    expect(screen.getAllByText("Add the budget numbers.")).toHaveLength(2);
+    expect(
+      screen.getByRole("heading", { name: "Review notes" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Revise report" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Title")).toHaveValue(
+      "Smoke test report",
     );
+  });
+
+  it("shows who approved the author's report", async () => {
+    current = draftOf({
+      status: "REVIEWED",
+      submittedAt: now,
+      ...sentToManager,
+      reviews: [
+        {
+          id: "review-1",
+          note: null,
+          outcome: "REVIEWED",
+          reviewedAt: now,
+          reviewerId: manager.id,
+        },
+      ],
+    });
+    setup();
+    expect(
+      await screen.findByText("Approved by Morgan Manager"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revise report" })).toBeNull();
   });
 
   it("shows the export JSON from the API in place", async () => {

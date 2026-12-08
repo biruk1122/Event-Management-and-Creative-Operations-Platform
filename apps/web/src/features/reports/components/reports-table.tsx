@@ -45,9 +45,9 @@ export interface ReportsTableProps {
   range: { from: string; to: string };
   audience: "employee" | "management";
   currentUserId: string;
-  /** The author's own drafts open on their details page (the Reports page
+  /** Reports open full-page at `/reports?report=<id>` (the Reports page
    * only; a workspace tab keeps them in place). */
-  draftLinks?: boolean;
+  pageLinks?: boolean;
   authorNames: Readonly<Record<string, string>>;
   departmentNames: Readonly<Record<string, string>>;
   workspaces: readonly { id: string; name: string }[];
@@ -75,7 +75,7 @@ export const ReportsTable = forwardRef<HTMLButtonElement, ReportsTableProps>(
       range,
       audience,
       currentUserId,
-      draftLinks = false,
+      pageLinks = false,
       authorNames,
       departmentNames,
       workspaces,
@@ -359,23 +359,18 @@ export const ReportsTable = forwardRef<HTMLButtonElement, ReportsTableProps>(
                 <tbody>
                   {list.items.map((report) => {
                     const status = DASHBOARD_STATUS[report.status];
-                    // The author's own drafts open on their details page.
-                    const draftHref =
-                      draftLinks &&
-                      report.status === "DRAFT" &&
-                      report.authorId === currentUserId
-                        ? (`/reports/${encodeURIComponent(report.id)}` as Route)
-                        : null;
+                    // On the Reports page every report opens full-page at
+                    // its own address; a workspace tab opens it in place.
                     const href =
-                      draftHref ??
-                      `/reports?report=${encodeURIComponent(report.id)}`;
+                      `/reports?report=${encodeURIComponent(report.id)}` as Route;
+                    const pageHref = pageLinks ? href : null;
                     return (
                       <tr key={report.id}>
                         <td>
                           <div className={styles.reportCell}>
-                            {draftHref ? (
+                            {pageHref ? (
                               <Link
-                                href={draftHref}
+                                href={pageHref}
                                 className={styles.titleButton}
                               >
                                 {report.title}
@@ -481,9 +476,9 @@ export const ReportsTable = forwardRef<HTMLButtonElement, ReportsTableProps>(
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent className={styles.portal}>
-                                {draftHref ? (
+                                {pageHref ? (
                                   <DropdownMenuItem asChild>
-                                    <Link href={draftHref}>Open report</Link>
+                                    <Link href={pageHref}>Open report</Link>
                                   </DropdownMenuItem>
                                 ) : (
                                   <DropdownMenuItem

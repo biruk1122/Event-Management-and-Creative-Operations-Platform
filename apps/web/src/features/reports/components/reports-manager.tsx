@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -80,6 +80,9 @@ export function ReportsManager({
   const [filters, setFilters] = useState<ReportFilters>(initial.filters);
   const [page, setPage] = useState(1);
   // A notification link opens the page with `?report=<id>` already selected.
+  const router = useRouter();
+  // Only a workspace tab opens a linked report here; the Reports page opens
+  // `?report=<id>` full-page instead (see ReportsScreen).
   const linkedReportId = useSearchParams()?.get("report") ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(linkedReportId);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -283,7 +286,11 @@ export function ReportsManager({
           : { kind: "success", message: "Report draft saved." },
       );
       setPage(1);
-      setSelectedId(saved.id);
+      // On the Reports page the saved report opens full-page; if a file
+      // failed to upload it stays on the list so the error notice is seen.
+      if (embedded) setSelectedId(saved.id);
+      else if (failedUploads === 0)
+        router.push(`/reports?report=${encodeURIComponent(saved.id)}`);
       return true;
     } catch (error) {
       setNotice({ kind: "error", message: messageOf(error) });

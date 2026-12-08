@@ -258,7 +258,14 @@ test.describe("Reporting — end to end", () => {
             employee.getByText(value, { exact: true }),
           ).toBeVisible();
         }
-        await employee.getByRole("button", { name: "Close detail" }).click();
+        // A new draft opens full-page at its own address; Close goes back.
+        await expect(employee).toHaveURL(
+          new RegExp(`/reports\\?report=${report.id}$`),
+        );
+        await employee.getByRole("link", { name: "Close" }).click();
+        await expect(
+          employee.getByRole("heading", { name: "All reports" }),
+        ).toBeVisible();
       }
 
       const rows = await queryInSchema<{
@@ -288,7 +295,7 @@ test.describe("Reporting — end to end", () => {
       await expect(
         employee.getByText("1 report", { exact: true }),
       ).toBeVisible();
-      // The author's own drafts link to their details page.
+      // Every listed report links to its own page.
       await expect(
         employee.getByRole("link", { name: created[2]!.title }).first(),
       ).toBeVisible();
@@ -315,12 +322,14 @@ test.describe("Reporting — end to end", () => {
         employee.getByText("3 reports", { exact: true }),
       ).toBeVisible();
 
-      // A direct link (as a notification sends) still opens the report in
-      // the Reports page's detail panel, with its work facts.
+      // A direct link (as a notification sends) opens the report full-page.
       await employee.goto(`/reports?report=${created[0]!.id}`);
       await expect(
-        employee.getByRole("heading", { name: created[0]!.title }),
+        employee.getByRole("heading", { level: 1, name: created[0]!.title }),
       ).toBeVisible();
+      await expect(
+        employee.getByRole("heading", { name: "All reports" }),
+      ).toHaveCount(0);
       const detailResponse = await employee.request.get(
         `${reportsUrl}/${created[0]!.id}`,
       );
@@ -333,20 +342,6 @@ test.describe("Reporting — end to end", () => {
         overdueTasksNow: 1,
         totalProjectsNow: null,
       });
-      const facts = employee.getByRole("region", { name: "Work facts" });
-      for (const [label, value] of [
-        ["Tasks completed in period", "0"],
-        ["Tasks in progress now", "0"],
-        ["Tasks pending now", "1"],
-        ["Tasks overdue now", "1"],
-      ] as const) {
-        await expect(
-          facts
-            .locator("dl > div")
-            .filter({ has: employee.getByText(label, { exact: true }) })
-            .locator("dd"),
-        ).toHaveText(value);
-      }
       await expectNoWcag22AaViolations(employee, "employee report detail");
       await chooseDepartmentManager(employee);
       await employee.getByRole("button", { name: "Submit for review" }).click();
@@ -358,15 +353,25 @@ test.describe("Reporting — end to end", () => {
           return ((await response.json()) as Report).status;
         })
         .toBe("SUBMITTED");
+      // The author stays on the report, now shown as sent.
+      await expect(employee.getByText(/^Report submitted to /)).toBeVisible();
 
       await manager.goto("/reports");
       await expect(
         manager.getByRole("heading", { name: "All reports" }),
       ).toBeVisible();
+      // The reviewer opens the report from the listing, full-page.
       await manager
-        .getByRole("button", { name: created[0]!.title })
+        .getByRole("link", { name: created[0]!.title })
         .first()
         .click();
+      await expect(manager).toHaveURL(
+        new RegExp(`/reports\\?report=${created[0]!.id}$`),
+      );
+      await expect(
+        manager.getByRole("heading", { level: 1, name: created[0]!.title }),
+      ).toBeVisible();
+      await expect(manager.getByText("Awaiting your review")).toBeVisible();
       await expectNoWcag22AaViolations(manager, "management report review");
       for (const viewport of [
         { width: 360, height: 800 },
@@ -395,14 +400,18 @@ test.describe("Reporting — end to end", () => {
           });
         }
       }
-      await manager.getByLabel("Review note (optional)").fill("E2E reviewed");
-      await manager.getByLabel("Review note (optional)").press("Tab");
+      await manager.getByRole("radio", { name: "Approve" }).check();
+      await manager.getByLabel(/^Comment/).fill("E2E reviewed");
+      await manager.getByLabel(/^Comment/).press("Tab");
       await expect(
-        manager.getByRole("button", { name: "Mark reviewed" }),
+        manager.getByRole("button", { name: "Approve report" }),
       ).toBeFocused();
       await manager
-        .getByRole("button", { name: "Mark reviewed" })
+        .getByRole("button", { name: "Approve report" })
         .press("Enter");
+      await expect(
+        manager.getByRole("heading", { name: "Report approved" }),
+      ).toBeVisible();
       await expect
         .poll(async () => {
           const response = await manager.request.get(
@@ -418,6 +427,8 @@ test.describe("Reporting — end to end", () => {
       );
       expect(review).toEqual({ outcome: "REVIEWED", note: "E2E reviewed" });
 
+      // The reviewer exports the report from its page.
+      await manager.goto(`/reports?report=${created[0]!.id}`);
       const downloadEvent = manager.waitForEvent("download");
       await manager.getByRole("button", { name: "Export JSON" }).click();
       const download = await downloadEvent;
@@ -430,22 +441,16 @@ test.describe("Reporting — end to end", () => {
         status: "REVIEWED",
         authorId,
       });
+      // The author's page shows the approval and the reviewer's note.
       await employee.reload();
-      await employee
-        .getByRole("button", { name: created[0]!.title })
-        .first()
-        .click();
+      await expect(employee.getByText(/^Approved by /)).toBeVisible();
       await expect(
-        employee.getByText("E2E reviewed", { exact: true }),
+        employee.getByText("E2E reviewed", { exact: true }).first(),
       ).toBeVisible();
       await employee.setViewportSize({ width: 360, height: 800 });
       await employee.reload();
-      await employee
-        .getByRole("button", { name: created[0]!.title })
-        .first()
-        .click();
       await expect(
-        employee.getByText("E2E reviewed", { exact: true }),
+        employee.getByText("E2E reviewed", { exact: true }).first(),
       ).toBeVisible();
       await expectNoWcag22AaViolations(employee, "employee report on mobile");
       expect(
@@ -454,13 +459,16 @@ test.describe("Reporting — end to end", () => {
         ),
       ).toBe(true);
       for (const report of created.slice(1)) {
-        // From the listing, a draft opens on its own page and is submitted
-        // there; the author lands back on Reports with it open.
+        // From the listing, a draft opens full-page and is submitted there;
+        // the author stays on it.
+        await employee.goto("/reports");
         await employee
           .getByRole("link", { name: report.title })
           .first()
           .click();
-        await expect(employee).toHaveURL(new RegExp(`/reports/${report.id}$`));
+        await expect(employee).toHaveURL(
+          new RegExp(`/reports\\?report=${report.id}$`),
+        );
         await expect(
           employee.getByRole("heading", { level: 1, name: report.title }),
         ).toBeVisible();
@@ -468,9 +476,7 @@ test.describe("Reporting — end to end", () => {
         await employee
           .getByRole("button", { name: "Submit for review" })
           .click();
-        await expect(employee).toHaveURL(
-          new RegExp(`/reports\\?report=${report.id}$`),
-        );
+        await expect(employee.getByText(/^Report submitted to /)).toBeVisible();
         await expect
           .poll(
             async () =>
@@ -481,25 +487,24 @@ test.describe("Reporting — end to end", () => {
               ).status,
           )
           .toBe("SUBMITTED");
-        await manager.getByRole("button", { name: "Refresh reports" }).click();
-        await manager
-          .getByRole("button", { name: report.title })
-          .first()
-          .click();
+        await manager.goto("/reports");
+        await manager.getByRole("link", { name: report.title }).first().click();
         await expect(
-          manager.getByRole("button", { name: "Mark reviewed" }),
+          manager.getByRole("radio", { name: "Approve" }),
         ).toBeVisible();
         await expectNoWcag22AaViolations(
           manager,
           `${report.type} management review`,
         );
         if (report.type === "WEEKLY") {
+          await manager.getByRole("radio", { name: "Request changes" }).check();
+          await manager.getByLabel(/^Comment/).fill("Clarify weekly narrative");
           await manager
-            .getByLabel("Review note (optional)")
-            .fill("Clarify weekly narrative");
-          await manager
-            .getByRole("button", { name: "Request changes" })
+            .getByRole("button", { name: "Send back for changes" })
             .click();
+          await expect(
+            manager.getByRole("heading", { name: "Changes requested" }),
+          ).toBeVisible();
           await expect
             .poll(
               async () =>
@@ -510,10 +515,12 @@ test.describe("Reporting — end to end", () => {
                 ).status,
             )
             .toBe("CHANGES_REQUESTED");
-          await employee
-            .getByRole("button", { name: "Refresh reports" })
-            .click();
-          await employee.getByRole("button", { name: "Edit draft" }).click();
+          // The author sees the request on the report's page and revises it.
+          await employee.reload();
+          await expect(
+            employee.getByText("Clarify weekly narrative").first(),
+          ).toBeVisible();
+          await employee.getByRole("button", { name: "Revise report" }).click();
           const editForm = employee.getByRole("form", { name: "Report draft" });
           await expect(editForm.getByLabel("Challenges")).toHaveValue(
             "E2E weekly challenge",
@@ -545,14 +552,14 @@ test.describe("Reporting — end to end", () => {
                 ).status,
             )
             .toBe("SUBMITTED");
-          await manager
-            .getByRole("button", { name: "Refresh reports" })
-            .click();
+          // The resubmitted report is back in review on the same page.
+          await manager.reload();
           await expect(
-            manager.getByRole("button", { name: "Mark reviewed" }),
+            manager.getByRole("radio", { name: "Approve" }),
           ).toBeVisible();
         }
-        await manager.getByRole("button", { name: "Mark reviewed" }).click();
+        await manager.getByRole("radio", { name: "Approve" }).check();
+        await manager.getByRole("button", { name: "Approve report" }).click();
         await expect
           .poll(
             async () =>
@@ -675,7 +682,9 @@ test.describe("Reporting — end to end", () => {
       // 2-3. It is listed, and opens on its own page.
       await page.goto("/reports");
       await page.getByRole("link", { name: title }).click();
-      await expect(page).toHaveURL(new RegExp(`/reports/${saved.id}$`));
+      await expect(page).toHaveURL(
+        new RegExp(`/reports\\?report=${saved.id}$`),
+      );
 
       // 4. The page shows the saved draft.
       await expect(
@@ -740,7 +749,7 @@ test.describe("Reporting — end to end", () => {
 
       // 8. Nobody else can open the draft, by link or by API.
       await signInThroughUi(other, outsider.user);
-      await other.goto(`/reports/${saved.id}`);
+      await other.goto(`/reports?report=${saved.id}`);
       await expect(
         other.getByRole("heading", { name: "This report isn't available" }),
       ).toBeVisible();
@@ -749,10 +758,12 @@ test.describe("Reporting — end to end", () => {
         (await other.request.get(`${reportsUrl}/${saved.id}`)).status(),
       ).toBe(403);
 
-      // 7. Submitting sends it to the chosen reviewer and returns to Reports.
+      // 7. Submitting sends it to the chosen reviewer; the page stays open
+      // and shows it as sent.
       await chooseDepartmentManager(page);
       await expect(page.getByText("Ready to submit")).toBeVisible();
       await page.getByRole("button", { name: "Submit for review" }).click();
+      await expect(page.getByText(/^Report submitted to /)).toBeVisible();
       await expect(page).toHaveURL(
         new RegExp(`/reports\\?report=${saved.id}$`),
       );
@@ -772,14 +783,273 @@ test.describe("Reporting — end to end", () => {
         [author.id],
       );
       expect(counted).toEqual([{ count: "1" }]);
-      // A submitted report no longer opens as a draft.
+      // The old address forwards to the report's page, which no longer
+      // offers draft editing.
       await page.goto(`/reports/${saved.id}`);
       await expect(page).toHaveURL(
         new RegExp(`/reports\\?report=${saved.id}$`),
       );
+      await expect(
+        page.getByRole("button", { name: "Continue editing" }),
+      ).toHaveCount(0);
     } finally {
       await outsiderContext.close();
       await authorContext.close();
+    }
+  });
+
+  test("each assigned reviewer reviews a submitted report on its review page", async ({
+    page: superAdmin,
+    browser,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    const departmentId = await departmentIdFor(superAdmin.request);
+    const member = await createReportUser(
+      superAdmin,
+      "Department Member",
+      departmentId,
+    );
+    const outsider = await createReportUser(
+      superAdmin,
+      "Department Member",
+      departmentId,
+    );
+    const manager = await createReportUser(
+      superAdmin,
+      "Department Manager",
+      departmentId,
+    );
+    const admin = await createReportUser(superAdmin, "Admin", departmentId);
+    const assigned = await superAdmin.request.put(
+      `${apiBaseUrl}/api/v1/departments/${departmentId}/manager`,
+      {
+        headers: { "x-csrf-token": await csrfToken(superAdmin) },
+        data: { managerId: manager.id },
+      },
+    );
+    expect(assigned.ok()).toBe(true);
+    const me = await superAdmin.request.get(
+      `${apiBaseUrl}/api/v1/auth/me/permissions`,
+    );
+    const superAdminId = ((await me.json()) as { userId: string }).userId;
+
+    const contexts = await Promise.all(
+      [member, outsider, manager, admin].map(() => browser.newContext()),
+    );
+    const [memberPage, outsiderPage, managerPage, adminPage] =
+      await Promise.all(contexts.map((context) => context.newPage()));
+    /** Writes a complete daily report and submits it to `reportToId`. */
+    async function submitted(
+      page: Page,
+      title: string,
+      reportToId: string,
+      day = "2024-04-02",
+    ) {
+      const csrf = await csrfToken(page);
+      const created = await page.request.post(reportsUrl, {
+        headers: { "x-csrf-token": csrf },
+        data: {
+          title,
+          type: "DAILY",
+          description: `${title} summary`,
+          periodStart: day,
+          periodEnd: day,
+          problemsEncountered: `${title} problems`,
+          nextDayPlan: `${title} plan`,
+        },
+      });
+      expect(created.status()).toBe(201);
+      const { id } = (await created.json()) as Report;
+      const sent = await page.request.post(`${reportsUrl}/${id}/submit`, {
+        headers: { "x-csrf-token": csrf },
+        data: { reportToId },
+      });
+      expect(sent.ok()).toBe(true);
+      return id;
+    }
+    async function statusOf(page: Page, id: string) {
+      return (
+        (await (await page.request.get(`${reportsUrl}/${id}`)).json()) as Report
+      ).status;
+    }
+    try {
+      await signInThroughUi(memberPage!, member.user);
+      await signInThroughUi(outsiderPage!, outsider.user);
+      await signInThroughUi(managerPage!, manager.user);
+      await signInThroughUi(adminPage!, admin.user);
+      const suffix = randomUUID().slice(0, 8);
+
+      // Department Manager reviews a member's report.
+      const memberTitle = `E2E member report ${suffix}`;
+      const memberReport = await submitted(
+        memberPage!,
+        memberTitle,
+        manager.id,
+      );
+      await managerPage!.goto("/reports");
+      await managerPage!.getByRole("link", { name: memberTitle }).click();
+      await expect(managerPage!).toHaveURL(
+        new RegExp(`/reports\\?report=${memberReport}$`),
+      );
+      await expect(
+        managerPage!.getByRole("heading", { level: 1, name: memberTitle }),
+      ).toBeVisible();
+      await expect(
+        managerPage!.getByText("Awaiting your review"),
+      ).toBeVisible();
+      await expect(
+        managerPage!.getByText(`${memberTitle} problems`),
+      ).toBeVisible();
+      await expect(
+        managerPage!.getByText(`${memberTitle} summary`),
+      ).toBeVisible();
+      await expect(
+        managerPage!.getByText(`Report ${member.user.lastName}`).first(),
+      ).toBeVisible();
+      await expect(
+        managerPage!.getByText("All sections complete"),
+      ).toBeVisible();
+      await expectNoWcag22AaViolations(managerPage!, "report review page");
+      for (const width of [1280, 768, 360]) {
+        await managerPage!.setViewportSize({ width, height: 900 });
+        expect(
+          await managerPage!.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        await managerPage!.screenshot({
+          path: testInfo.outputPath(`report-review-${width}.png`),
+          fullPage: true,
+        });
+      }
+      await managerPage!.setViewportSize({ width: 1280, height: 900 });
+      // Returning for revision needs a comment.
+      await managerPage!
+        .getByRole("radio", { name: "Request changes" })
+        .check();
+      await managerPage!
+        .getByRole("button", { name: "Send back for changes" })
+        .click();
+      await expect(
+        managerPage!.getByText(
+          "Add a comment so the author knows what to change.",
+        ),
+      ).toHaveAttribute("role", "alert");
+      await managerPage!.getByLabel(/^Comment/).fill("E2E add the costs");
+      await managerPage!
+        .getByRole("button", { name: "Send back for changes" })
+        .click();
+      await expect(
+        managerPage!.getByRole("heading", { name: "Changes requested" }),
+      ).toBeVisible();
+      await expect(
+        managerPage!.getByText("Returned to the author"),
+      ).toBeVisible();
+      await managerPage!.screenshot({
+        path: testInfo.outputPath("report-review-returned.png"),
+        fullPage: true,
+      });
+      const [returned] = await queryInSchema<{
+        outcome: string;
+        note: string;
+        reviewer_id: string;
+      }>(
+        databaseUrl(),
+        `SELECT outcome, note, reviewer_id FROM report_reviews WHERE report_id = $1`,
+        [memberReport],
+      );
+      expect(returned).toEqual({
+        outcome: "CHANGES_REQUESTED",
+        note: "E2E add the costs",
+        reviewer_id: manager.id,
+      });
+
+      // Admin reviews a Department Manager's report.
+      const managerTitle = `E2E manager report ${suffix}`;
+      const managerReport = await submitted(
+        managerPage!,
+        managerTitle,
+        admin.id,
+      );
+      await adminPage!.goto("/reports");
+      await adminPage!.getByRole("link", { name: managerTitle }).click();
+      await expect(
+        adminPage!.getByRole("heading", { level: 1, name: managerTitle }),
+      ).toBeVisible();
+      await adminPage!.getByRole("radio", { name: "Approve" }).check();
+      await adminPage!.getByRole("button", { name: "Approve report" }).click();
+      await expect(
+        adminPage!.getByRole("heading", { name: "Report approved" }),
+      ).toBeVisible();
+      await expect
+        .poll(() => statusOf(adminPage!, managerReport))
+        .toBe("REVIEWED");
+      await adminPage!.screenshot({
+        path: testInfo.outputPath("report-review-approved.png"),
+        fullPage: true,
+      });
+
+      // Super Admin reviews an Admin's report.
+      const adminTitle = `E2E admin report ${suffix}`;
+      const adminReport = await submitted(adminPage!, adminTitle, superAdminId);
+      await superAdmin.goto("/reports");
+      const saFilters = superAdmin.getByRole("region", {
+        name: "Report filters",
+      });
+      await saFilters.getByLabel("Search titles").fill(adminTitle);
+      await saFilters.getByRole("button", { name: "Search" }).click();
+      await superAdmin.getByRole("link", { name: adminTitle }).click();
+      await expect(
+        superAdmin.getByRole("heading", { level: 1, name: adminTitle }),
+      ).toBeVisible();
+      await superAdmin.getByRole("radio", { name: "Approve" }).check();
+      await superAdmin.getByRole("button", { name: "Approve report" }).click();
+      await expect(
+        superAdmin.getByRole("heading", { name: "Report approved" }),
+      ).toBeVisible();
+      await expect
+        .poll(() => statusOf(superAdmin, adminReport))
+        .toBe("REVIEWED");
+
+      // Nobody else can open or decide a report.
+      const pendingTitle = `E2E pending report ${suffix}`;
+      // One report per author, type and period: this one covers another day.
+      const pending = await submitted(
+        memberPage!,
+        pendingTitle,
+        manager.id,
+        "2024-04-03",
+      );
+      await outsiderPage!.goto(`/reports?report=${pending}`);
+      await expect(
+        outsiderPage!.getByRole("heading", {
+          name: "This report isn't available",
+        }),
+      ).toBeVisible();
+      await expect(outsiderPage!.getByRole("radio")).toHaveCount(0);
+      for (const [page, csrf] of [
+        [outsiderPage!, await csrfToken(outsiderPage!)],
+        [adminPage!, await csrfToken(adminPage!)],
+      ] as const) {
+        const refused = await page.request.post(
+          `${reportsUrl}/${pending}/reviews`,
+          { headers: { "x-csrf-token": csrf }, data: { outcome: "REVIEWED" } },
+        );
+        expect(refused.status()).toBe(403);
+      }
+      // The author can't review their own report; the old review address
+      // forwards to the report's page, which shows the author's own view.
+      await memberPage!.goto(`/reports/${pending}/review`);
+      await expect(memberPage!).toHaveURL(
+        new RegExp(`/reports\\?report=${pending}$`),
+      );
+      await expect(
+        memberPage!.getByRole("heading", { level: 1, name: pendingTitle }),
+      ).toBeVisible();
+      await expect(memberPage!.getByRole("radio")).toHaveCount(0);
+      expect(await statusOf(memberPage!, pending)).toBe("SUBMITTED");
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
     }
   });
 
@@ -902,7 +1172,7 @@ test.describe("Reporting — end to end", () => {
         name: "Reports pagination",
       });
       await expect(pager).toContainText("Showing 1–10 of 11 reports");
-      // The author's own drafts link to their details page.
+      // Every listed report links to its own page.
       await expect(
         page.getByRole("link", { name: "E2E page 1", exact: true }),
       ).toHaveCount(0);

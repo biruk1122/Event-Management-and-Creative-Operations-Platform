@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -9,6 +10,7 @@ import { useCurrentAccess } from "@/features/auth/api/access-queries";
 
 import { reportKeys } from "../api/reports-queries";
 import { reportAbilities } from "../lib/reports-access";
+import { ReportPage } from "./report-page";
 import { ReportsManager } from "./reports-manager";
 
 export function ReportsScreen({
@@ -22,6 +24,10 @@ export function ReportsScreen({
   readOnly?: boolean;
 } = {}) {
   const access = useCurrentAccess();
+  // On the Reports page itself, `?report=<id>` opens that report full-page.
+  // Embedded tabs keep their inline panel.
+  const search = useSearchParams();
+  const reportId = embedded ? null : (search?.get("report") ?? null);
   const client = useQueryClient();
   const allowed = access.data ? reportAbilities(access.data).canRead : false;
 
@@ -48,7 +54,11 @@ export function ReportsScreen({
       <div role="alert" className="space-y-2">
         <p>Your session expired. Sign in to view reports.</p>
         <Link
-          href="/login?next=%2Freports"
+          href={`/login?next=${encodeURIComponent(
+            reportId
+              ? `/reports?report=${encodeURIComponent(reportId)}`
+              : "/reports",
+          )}`}
           className="text-sm underline underline-offset-4"
         >
           Sign in
@@ -61,6 +71,14 @@ export function ReportsScreen({
   if (!allowed) return <p role="alert">You do not have access to reports.</p>;
 
   const key = reportKeys(access.data).all.join(":");
+  if (reportId)
+    return (
+      <ReportPage
+        key={`${key}:${reportId}`}
+        access={access.data}
+        reportId={reportId}
+      />
+    );
   return (
     <ReportsManager
       key={key}

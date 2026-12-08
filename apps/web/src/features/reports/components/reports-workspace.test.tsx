@@ -189,9 +189,10 @@ describe("ReportsWorkspace", () => {
       "Actions",
     ])
       expect(within(table).getByRole("columnheader", { name })).toBeVisible();
+    // On the Reports page a row opens the report full-page at its address.
     expect(
-      within(table).getByRole("button", { name: "Week of February 26" }),
-    ).toBeVisible();
+      within(table).getByRole("link", { name: "Week of February 26" }),
+    ).toHaveAttribute("href", "/reports?report=report-1");
     expect(within(table).getByText("You")).toBeVisible();
     expect(within(table).getByText("Feb 26 – Mar 3, 2024")).toBeVisible();
     // 12:00 UTC is 3:00 PM in EAT.
@@ -731,7 +732,7 @@ describe("ReportsWorkspace", () => {
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Summary unavailable.");
     expect(
-      screen.getByRole("button", { name: "Week of February 26" }),
+      screen.getByRole("link", { name: "Week of February 26" }),
     ).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: "Retry summary" }),
