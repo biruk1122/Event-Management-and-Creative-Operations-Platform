@@ -16,6 +16,11 @@ const { get, post, patch } = vi.hoisted(() => ({
 vi.mock("@/lib/api/browser", () => ({
   browserApi: { GET: get, POST: post, PATCH: patch },
 }));
+// The page's query string, as a notification link would set it.
+const nav = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(nav.search),
+}));
 
 const now = "2024-03-04T10:00:00.000Z";
 function report(overrides: Partial<Report> = {}): Report {
@@ -135,6 +140,7 @@ const defaultGet = async (path: string, options?: GetOptions) => {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  nav.search = "";
   total = 1;
   get.mockImplementation(defaultGet);
   post.mockResolvedValue(ok(report({ status: "DRAFT" }), 201));
@@ -430,11 +436,14 @@ describe("ReportsManager", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => undefined);
     try {
+      // The listing sends the author to the draft's own page; a direct link
+      // (`?report=`) still opens the inline detail panel.
+      nav.search = "report=report-1";
       setup(access("report.submit"));
       await screen.findByText("1 report");
-      await user.click(
-        screen.getAllByRole("button", { name: /Weekly production/ })[0]!,
-      );
+      expect(
+        screen.getByRole("link", { name: "Weekly production" }),
+      ).toHaveAttribute("href", "/reports/report-1");
       // The author must choose the recipient; none is pre-selected.
       await user.selectOptions(
         await screen.findByLabelText("Submit to"),

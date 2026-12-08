@@ -1204,6 +1204,7 @@
   font-weight: 600;
   color: var(--r-ink);
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 .titleButton:hover {

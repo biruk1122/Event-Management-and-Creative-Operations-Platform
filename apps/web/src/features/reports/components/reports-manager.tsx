@@ -23,6 +23,7 @@ import {
   ReportsRequestError,
 } from "../api/reports-gateway";
 import { reportKeys, useReportsMutations } from "../api/reports-queries";
+import { downloadReport } from "../lib/report-download";
 import { reportAbilities } from "../lib/reports-access";
 import {
   reportPersonName,
@@ -54,20 +55,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "The report request failed. Try again.";
-}
-
-function downloadReport(id: string, content: unknown) {
-  const blob = new Blob([JSON.stringify(content, null, 2)], {
-    type: "application/json",
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `report-${id}.json`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
 }
 
 export function ReportsManager({

@@ -425,7 +425,7 @@ describe("ReportsWorkspace", () => {
     ).toEqual(["All departments", "Production", "Marketing"]);
   });
 
-  it("shows authoritative facts, narrative, links, and review history with scoped actions", async () => {
+  it("shows authoritative facts, narrative, and review history with scoped actions", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     const onReview = vi.fn();
@@ -448,7 +448,11 @@ describe("ReportsWorkspace", () => {
     expect(within(facts).getByText("4")).toBeVisible();
     expect(screen.getByText("Rehearsals")).toBeVisible();
     expect(screen.getByText("Clarify weather")).toBeVisible();
-    expect(screen.getByText("workspace-1")).toBeVisible();
+    // Linked workspaces are no longer shown on a report.
+    expect(
+      screen.queryByRole("heading", { name: "Related workspaces" }),
+    ).toBeNull();
+    expect(screen.queryByText("workspace-1")).toBeNull();
     expect(screen.queryByText("Projects total now")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Export JSON" }));
     expect(onExport).toHaveBeenCalledWith("report-1");

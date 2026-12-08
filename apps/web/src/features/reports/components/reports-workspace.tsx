@@ -53,24 +53,14 @@ import {
 import { ReportsTable } from "./reports-table";
 import pageStyles from "./reports-page.module.css";
 import { ReportActionButton } from "./report-action-button";
+import {
+  ReportRecipientPicker,
+  type ReportRecipientRole,
+  useRecipientChoice,
+} from "./report-recipient";
 import styles from "./reports.module.css";
 
-export type ReportRecipientRole =
-  "DEPARTMENT_MANAGER" | "ADMIN" | "SUPER_ADMIN";
-
-const RECIPIENT_GROUPS: readonly {
-  role: ReportRecipientRole;
-  label: string;
-  single: string;
-}[] = [
-  {
-    role: "DEPARTMENT_MANAGER",
-    label: "Department Manager",
-    single: "Department Manager",
-  },
-  { role: "ADMIN", label: "Admin", single: "Admin" },
-  { role: "SUPER_ADMIN", label: "Super Admin", single: "Super Admin" },
-];
+export type { ReportRecipientRole };
 
 export interface ReportsWorkspaceProps {
   state: "unavailable" | "loading" | "error" | "denied" | "ready";
@@ -207,8 +197,6 @@ function ReportDetailPanel({
   focusVersion: number;
 }) {
   const [reviewNote, setReviewNote] = useState("");
-  // null until the author picks; see `returnedBy` for the default.
-  const [submitTo, setSubmitTo] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isAuthor = report.authorId === currentUserId;
   // A report is reviewed by the person it was submitted to (or Super Admin).
@@ -219,26 +207,13 @@ function ReportDetailPanel({
     (report.reportToId
       ? report.reportToId === currentUserId || isSuperAdmin
       : isSuperAdmin);
-  // A returned report goes back to the reviewer who asked for changes,
-  // while they can still receive it; the author may pick someone else.
-  const returnedBy = report.reviews
-    .filter((review) => review.outcome === "CHANGES_REQUESTED")
-    .toSorted((a, b) =>
-      b.reviewedAt.localeCompare(a.reviewedAt),
-    )[0]?.reviewerId;
-  const pickedRecipient =
-    submitTo ??
-    (returnedBy && recipients.some((person) => person.id === returnedBy)
-      ? returnedBy
-      : "");
-  const chosenRecipient =
-    // Only a lone Super Admin (an Admin's only possible recipient) is chosen
-    // for the author; everyone else must pick explicitly.
-    recipients.length === 1 && recipients[0]?.role === "SUPER_ADMIN"
-      ? (recipients[0]?.id ?? "")
-      : pickedRecipient;
-  const needsRecipient = !isSuperAdmin;
-  const recipientReady = !needsRecipient || chosenRecipient !== "";
+  const {
+    picked: pickedRecipient,
+    setPicked: setSubmitTo,
+    chosen: chosenRecipient,
+    needsRecipient,
+    ready: recipientReady,
+  } = useRecipientChoice(report, recipients, isSuperAdmin);
   const editable =
     isAuthor &&
     (report.status === "DRAFT" || report.status === "CHANGES_REQUESTED");
@@ -342,55 +317,13 @@ function ReportDetailPanel({
       </div>
       {isAuthor && report.status === "DRAFT" && onSubmit && needsRecipient ? (
         <div className="space-y-1">
-          {recipientsLoading ? (
-            <p className="text-muted-foreground text-sm">
-              Checking who receives this report…
-            </p>
-          ) : recipients.length === 0 ? (
-            <p role="status" className="text-muted-foreground text-sm">
-              No one is available to receive this report yet. Ask Super Admin to
-              make sure an active Admin exists.
-            </p>
-          ) : recipients.length === 1 &&
-            recipients[0]?.role === "SUPER_ADMIN" ? (
-            <p className="text-muted-foreground text-sm">
-              Will be submitted to {recipients[0]?.name}.
-            </p>
-          ) : (
-            <>
-              <Label htmlFor="report-submit-to">Submit to</Label>
-              <select
-                id="report-submit-to"
-                value={pickedRecipient}
-                onChange={(event) => setSubmitTo(event.target.value)}
-                disabled={busy}
-                className="border-input bg-background focus-visible:ring-ring h-9 w-full max-w-sm rounded-md border px-3 text-sm focus-visible:ring-2"
-              >
-                <option value="">Choose a recipient…</option>
-                {RECIPIENT_GROUPS.map((group) => {
-                  const people = recipients.filter(
-                    (person) => person.role === group.role,
-                  );
-                  return people.length === 0 ? null : (
-                    <optgroup key={group.role} label={group.label}>
-                      {people.map((person) => (
-                        <option key={person.id} value={person.id}>
-                          {person.name} ({group.single})
-                        </option>
-                      ))}
-                    </optgroup>
-                  );
-                })}
-                {recipients
-                  .filter((person) => !person.role)
-                  .map((person) => (
-                    <option key={person.id} value={person.id}>
-                      {person.name}
-                    </option>
-                  ))}
-              </select>
-            </>
-          )}
+          <ReportRecipientPicker
+            recipients={recipients}
+            loading={recipientsLoading}
+            value={pickedRecipient}
+            busy={busy}
+            onChange={setSubmitTo}
+          />
         </div>
       ) : null}
       {report.sources.length > 0 ? (
@@ -482,25 +415,6 @@ function ReportDetailPanel({
             </div>
           ))}
         </dl>
-      </section>
-
-      <section aria-labelledby="report-workspaces-title">
-        <h3 id="report-workspaces-title" className="font-medium">
-          Related workspaces
-        </h3>
-        {report.workspaceIds.length ? (
-          <ul className="mt-2 list-inside list-disc text-sm">
-            {report.workspaceIds.map((id) => (
-              <li key={id} className="break-all">
-                {id}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-muted-foreground mt-1 text-sm">
-            No workspaces linked.
-          </p>
-        )}
       </section>
 
       <section aria-labelledby="report-reviews-title">
@@ -797,6 +711,7 @@ export function ReportsWorkspace({
         range={activeRange}
         audience={audience}
         currentUserId={currentUserId}
+        draftLinks={!embedded}
         authorNames={authorNames}
         departmentNames={departmentNames}
         workspaces={workspaces}

@@ -1,5 +1,7 @@
 "use client";
 
+import type { Route } from "next";
+import Link from "next/link";
 import { forwardRef, useId, useState } from "react";
 import { FilePlus2 } from "lucide-react";
 
@@ -43,6 +45,9 @@ export interface ReportsTableProps {
   range: { from: string; to: string };
   audience: "employee" | "management";
   currentUserId: string;
+  /** The author's own drafts open on their details page (the Reports page
+   * only; a workspace tab keeps them in place). */
+  draftLinks?: boolean;
   authorNames: Readonly<Record<string, string>>;
   departmentNames: Readonly<Record<string, string>>;
   workspaces: readonly { id: string; name: string }[];
@@ -70,6 +75,7 @@ export const ReportsTable = forwardRef<HTMLButtonElement, ReportsTableProps>(
       range,
       audience,
       currentUserId,
+      draftLinks = false,
       authorNames,
       departmentNames,
       workspaces,
@@ -353,21 +359,39 @@ export const ReportsTable = forwardRef<HTMLButtonElement, ReportsTableProps>(
                 <tbody>
                   {list.items.map((report) => {
                     const status = DASHBOARD_STATUS[report.status];
-                    const href = `/reports?report=${encodeURIComponent(report.id)}`;
+                    // The author's own drafts open on their details page.
+                    const draftHref =
+                      draftLinks &&
+                      report.status === "DRAFT" &&
+                      report.authorId === currentUserId
+                        ? (`/reports/${encodeURIComponent(report.id)}` as Route)
+                        : null;
+                    const href =
+                      draftHref ??
+                      `/reports?report=${encodeURIComponent(report.id)}`;
                     return (
                       <tr key={report.id}>
                         <td>
                           <div className={styles.reportCell}>
-                            <button
-                              type="button"
-                              className={styles.titleButton}
-                              aria-disabled={busy || undefined}
-                              onClick={() => {
-                                if (!busy) onSelect?.(report.id);
-                              }}
-                            >
-                              {report.title}
-                            </button>
+                            {draftHref ? (
+                              <Link
+                                href={draftHref}
+                                className={styles.titleButton}
+                              >
+                                {report.title}
+                              </Link>
+                            ) : (
+                              <button
+                                type="button"
+                                className={styles.titleButton}
+                                aria-disabled={busy || undefined}
+                                onClick={() => {
+                                  if (!busy) onSelect?.(report.id);
+                                }}
+                              >
+                                {report.title}
+                              </button>
+                            )}
                             <span className={styles.reportCat}>
                               <span
                                 aria-hidden="true"
@@ -457,12 +481,18 @@ export const ReportsTable = forwardRef<HTMLButtonElement, ReportsTableProps>(
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent className={styles.portal}>
-                                <DropdownMenuItem
-                                  disabled={busy}
-                                  onSelect={() => onSelect?.(report.id)}
-                                >
-                                  Open report
-                                </DropdownMenuItem>
+                                {draftHref ? (
+                                  <DropdownMenuItem asChild>
+                                    <Link href={draftHref}>Open report</Link>
+                                  </DropdownMenuItem>
+                                ) : (
+                                  <DropdownMenuItem
+                                    disabled={busy}
+                                    onSelect={() => onSelect?.(report.id)}
+                                  >
+                                    Open report
+                                  </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem
                                   onSelect={() =>
                                     void navigator.clipboard?.writeText(

@@ -288,11 +288,12 @@ test.describe("Reporting — end to end", () => {
       await expect(
         employee.getByText("1 report", { exact: true }),
       ).toBeVisible();
+      // The author's own drafts link to their details page.
       await expect(
-        employee.getByRole("button", { name: created[2]!.title }).first(),
+        employee.getByRole("link", { name: created[2]!.title }).first(),
       ).toBeVisible();
       await expect(
-        employee.getByRole("button", { name: created[0]!.title }),
+        employee.getByRole("link", { name: created[0]!.title }),
       ).toHaveCount(0);
       await filters.getByRole("button", { name: "Clear filters" }).click();
       await expect(
@@ -314,10 +315,12 @@ test.describe("Reporting — end to end", () => {
         employee.getByText("3 reports", { exact: true }),
       ).toBeVisible();
 
-      await employee
-        .getByRole("button", { name: created[0]!.title })
-        .first()
-        .click();
+      // A direct link (as a notification sends) still opens the report in
+      // the Reports page's detail panel, with its work facts.
+      await employee.goto(`/reports?report=${created[0]!.id}`);
+      await expect(
+        employee.getByRole("heading", { name: created[0]!.title }),
+      ).toBeVisible();
       const detailResponse = await employee.request.get(
         `${reportsUrl}/${created[0]!.id}`,
       );
@@ -451,14 +454,23 @@ test.describe("Reporting — end to end", () => {
         ),
       ).toBe(true);
       for (const report of created.slice(1)) {
+        // From the listing, a draft opens on its own page and is submitted
+        // there; the author lands back on Reports with it open.
         await employee
-          .getByRole("button", { name: report.title })
+          .getByRole("link", { name: report.title })
           .first()
           .click();
+        await expect(employee).toHaveURL(new RegExp(`/reports/${report.id}$`));
+        await expect(
+          employee.getByRole("heading", { level: 1, name: report.title }),
+        ).toBeVisible();
         await chooseDepartmentManager(employee);
         await employee
           .getByRole("button", { name: "Submit for review" })
           .click();
+        await expect(employee).toHaveURL(
+          new RegExp(`/reports\\?report=${report.id}$`),
+        );
         await expect
           .poll(
             async () =>
@@ -608,6 +620,169 @@ test.describe("Reporting — end to end", () => {
     }
   });
 
+  test("an author opens a draft on its own page, edits it, and submits it", async ({
+    page: admin,
+    browser,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const departmentId = await departmentIdFor(admin.request);
+    const author = await createReportUser(
+      admin,
+      "Department Member",
+      departmentId,
+    );
+    const outsider = await createReportUser(
+      admin,
+      "Department Member",
+      departmentId,
+    );
+    // The member submits to their department's manager.
+    const { id: managerId } = await createReportUser(
+      admin,
+      "Department Manager",
+      departmentId,
+    );
+    const managerAssigned = await admin.request.put(
+      `${apiBaseUrl}/api/v1/departments/${departmentId}/manager`,
+      {
+        headers: { "x-csrf-token": await csrfToken(admin) },
+        data: { managerId },
+      },
+    );
+    expect(managerAssigned.ok()).toBe(true);
+
+    const authorContext = await browser.newContext();
+    const page = await authorContext.newPage();
+    const outsiderContext = await browser.newContext();
+    const other = await outsiderContext.newPage();
+    try {
+      await signInThroughUi(page, author.user);
+      await page.goto("/reports");
+      const title = `E2E draft page ${randomUUID().slice(0, 8)}`;
+
+      // 1. A new report is saved as a draft.
+      await page.getByRole("button", { name: "New report" }).click();
+      const form = page.getByRole("form", { name: "Report draft" });
+      await form.getByLabel("Title").fill(title);
+      await form.getByLabel("Description").fill("E2E draft page summary");
+      await form.getByRole("radio", { name: /^Daily/ }).check();
+      await form.getByLabel("Period start (EAT)").fill("2024-03-05");
+      await form.getByRole("button", { name: "Save draft" }).click();
+      await expect(form).toBeHidden();
+      const saved = await reportByTitle(page, title, author.id);
+      expect(saved).toMatchObject({ status: "DRAFT", type: "DAILY" });
+
+      // 2-3. It is listed, and opens on its own page.
+      await page.goto("/reports");
+      await page.getByRole("link", { name: title }).click();
+      await expect(page).toHaveURL(new RegExp(`/reports/${saved.id}$`));
+
+      // 4. The page shows the saved draft.
+      await expect(
+        page.getByRole("heading", { level: 1, name: title }),
+      ).toBeVisible();
+      await expect(page.getByText("E2E draft page summary")).toBeVisible();
+      await expect(page.getByText("Tuesday, March 5, 2024")).toBeVisible();
+      await expect(page.getByText("Daily report")).toBeVisible();
+      await expect(
+        page.getByText("2 sections left before you can submit"),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Submit for review" }),
+      ).toBeDisabled();
+      await expectNoWcag22AaViolations(page, "draft details");
+      await page.screenshot({
+        path: testInfo.outputPath("report-draft-details.png"),
+        fullPage: true,
+      });
+
+      // 5. Editing and saving keep it a draft.
+      await page.getByRole("button", { name: "Add problems" }).click();
+      const editor = page.getByRole("form", { name: "Report draft" });
+      await expect(editor.getByLabel("Problems encountered")).toBeFocused();
+      await editor
+        .getByLabel("Problems encountered")
+        .fill("E2E generator failed");
+      await editor.getByLabel("Next day's plan").fill("E2E swap generator");
+      await editor.getByLabel("Title").fill(`${title} edited`);
+      await editor.getByRole("button", { name: "Save draft" }).click();
+      await expect(editor).toBeHidden();
+      await expect(page.getByText("Report draft saved.")).toBeVisible();
+      await expect
+        .poll(async () => {
+          const response = await page.request.get(`${reportsUrl}/${saved.id}`);
+          return ((await response.json()) as Report).status;
+        })
+        .toBe("DRAFT");
+
+      // 6. Reopening the page shows the saved changes.
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { level: 1, name: `${title} edited` }),
+      ).toBeVisible();
+      await expect(page.getByText("E2E generator failed")).toBeVisible();
+      await expect(page.getByText("E2E swap generator")).toBeVisible();
+      await expect(page.getByText("2 of 2 filled")).toBeVisible();
+      // The page fits a phone and a tablet.
+      for (const width of [360, 768]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        await page.screenshot({
+          path: testInfo.outputPath(`report-draft-details-${width}.png`),
+          fullPage: true,
+        });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      // 8. Nobody else can open the draft, by link or by API.
+      await signInThroughUi(other, outsider.user);
+      await other.goto(`/reports/${saved.id}`);
+      await expect(
+        other.getByRole("heading", { name: "This report isn't available" }),
+      ).toBeVisible();
+      await expect(other.getByText("E2E generator failed")).toHaveCount(0);
+      expect(
+        (await other.request.get(`${reportsUrl}/${saved.id}`)).status(),
+      ).toBe(403);
+
+      // 7. Submitting sends it to the chosen reviewer and returns to Reports.
+      await chooseDepartmentManager(page);
+      await expect(page.getByText("Ready to submit")).toBeVisible();
+      await page.getByRole("button", { name: "Submit for review" }).click();
+      await expect(page).toHaveURL(
+        new RegExp(`/reports\\?report=${saved.id}$`),
+      );
+      const [row] = await queryInSchema<{
+        status: string;
+        report_to_id: string | null;
+      }>(
+        databaseUrl(),
+        `SELECT status, report_to_id FROM reports WHERE id = $1`,
+        [saved.id],
+      );
+      expect(row).toEqual({ status: "SUBMITTED", report_to_id: managerId });
+      // Saving and submitting reused the one record.
+      const counted = await queryInSchema<{ count: string }>(
+        databaseUrl(),
+        `SELECT count(*)::text AS count FROM reports WHERE author_id = $1`,
+        [author.id],
+      );
+      expect(counted).toEqual([{ count: "1" }]);
+      // A submitted report no longer opens as a draft.
+      await page.goto(`/reports/${saved.id}`);
+      await expect(page).toHaveURL(
+        new RegExp(`/reports\\?report=${saved.id}$`),
+      );
+    } finally {
+      await outsiderContext.close();
+      await authorContext.close();
+    }
+  });
+
   test("workspace relations and the second page come from the authorized store", async ({
     page: admin,
     browser,
@@ -727,13 +902,14 @@ test.describe("Reporting — end to end", () => {
         name: "Reports pagination",
       });
       await expect(pager).toContainText("Showing 1–10 of 11 reports");
+      // The author's own drafts link to their details page.
       await expect(
-        page.getByRole("button", { name: "E2E page 1", exact: true }),
+        page.getByRole("link", { name: "E2E page 1", exact: true }),
       ).toHaveCount(0);
       await pager.getByRole("button", { name: "Next page" }).click();
       await expect(pager).toContainText("Showing 11–11 of 11 reports");
       await expect(
-        page.getByRole("button", { name: "E2E page 1", exact: true }).first(),
+        page.getByRole("link", { name: "E2E page 1", exact: true }).first(),
       ).toBeVisible();
       const secondPage = await page.request.get(
         `${reportsUrl}?authorId=${author.id}&type=DAILY&q=${encodeURIComponent("E2E page")}&page=2&pageSize=10`,

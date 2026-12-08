@@ -70,6 +70,8 @@ interface ReportDraftFormProps {
   titleAs?: ElementType;
   leadAs?: ElementType;
   ref?: Ref<ReportDraftFormHandle>;
+  /** Opens with this section's text box focused instead of the title. */
+  focusSection?: SectionKey | undefined;
   onCancel: () => void;
   onSave: (values: CreateReport, files: readonly File[]) => void;
 }
@@ -90,9 +92,9 @@ const TYPE_HINTS: Record<ReportType, string> = {
   CAMPAIGN_COMPLETION: "A whole campaign",
 };
 
-type SectionKey = (typeof NARRATIVE_FIELDS)[ReportType][number]["key"];
+export type SectionKey = (typeof NARRATIVE_FIELDS)[ReportType][number]["key"];
 
-const SECTION_LOOK: Partial<
+export const SECTION_LOOK: Partial<
   Record<SectionKey, { icon: LucideIcon; tone: string; placeholder: string }>
 > = {
   problemsEncountered: {
@@ -205,6 +207,7 @@ export function ReportDraftForm({
   today: todayProp,
   titleAs: TitleTag = "h2",
   leadAs: LeadTag = "p",
+  focusSection,
   ref,
   onCancel,
   onSave,
@@ -292,7 +295,15 @@ export function ReportDraftForm({
   }
   const dirty = files.length > 0 || snapshot() !== baseline;
 
-  useEffect(() => titleRef.current?.focus(), []);
+  useEffect(() => {
+    const section = focusSection
+      ? document.getElementById(id(focusSection))
+      : null;
+    if (section) section.focus();
+    else titleRef.current?.focus();
+    // Only where the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (confirming) keepRef.current?.focus();
   }, [confirming]);
