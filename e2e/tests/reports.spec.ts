@@ -173,7 +173,7 @@ test.describe("Reporting — end to end", () => {
       await signInThroughUi(employee, user);
       await employee.goto("/reports");
       await expect(
-        employee.getByRole("heading", { name: "My reports" }),
+        employee.getByRole("heading", { name: "All reports" }),
       ).toBeVisible();
       await expect(employee.getByText("No reports to show")).toBeVisible();
       await expectNoWcag22AaViolations(employee, "empty employee reports");
@@ -280,7 +280,6 @@ test.describe("Reporting — end to end", () => {
 
       const filters = employee.getByRole("region", { name: "Report filters" });
       await filters.getByLabel("Type").selectOption("MONTHLY");
-      await filters.getByRole("button", { name: "Apply" }).click();
       await expect(
         employee.getByText("1 report", { exact: true }),
       ).toBeVisible();
@@ -290,19 +289,25 @@ test.describe("Reporting — end to end", () => {
       await expect(
         employee.getByRole("button", { name: created[0]!.title }),
       ).toHaveCount(0);
-      await filters.getByRole("button", { name: "Clear" }).click();
+      await filters.getByRole("button", { name: "Clear filters" }).click();
       await expect(
         employee.getByText("3 reports", { exact: true }),
       ).toBeVisible();
-      await filters.getByLabel("Period from (EAT)").fill("2024-01-01");
-      await filters.getByLabel("Period to (EAT)").fill("2025-02-01");
+      // The page-wide date range refuses a range the API would reject.
+      await employee.getByRole("button", { name: /Choose dates/ }).click();
+      const rangeForm = employee.locator("form").filter({
+        has: employee.getByLabel("From (EAT)"),
+      });
+      await rangeForm.getByLabel("From (EAT)").fill("2024-01-01");
+      await rangeForm.getByLabel("To (EAT)").fill("2025-02-01");
+      await rangeForm.getByRole("button", { name: "Apply" }).click();
+      await expect(rangeForm.getByRole("alert")).toHaveText(
+        "Choose a range of at most 366 days.",
+      );
+      await rangeForm.getByRole("button", { name: "Cancel" }).click();
       await expect(
-        filters.getByText("Choose a range of at most 366 days."),
+        employee.getByText("3 reports", { exact: true }),
       ).toBeVisible();
-      await expect(
-        filters.getByRole("button", { name: "Apply" }),
-      ).toBeDisabled();
-      await filters.getByRole("button", { name: "Clear" }).click();
 
       await employee
         .getByRole("button", { name: created[0]!.title })
@@ -348,7 +353,7 @@ test.describe("Reporting — end to end", () => {
 
       await manager.goto("/reports");
       await expect(
-        manager.getByRole("heading", { name: "Team reports" }),
+        manager.getByRole("heading", { name: "All reports" }),
       ).toBeVisible();
       await manager
         .getByRole("button", { name: created[0]!.title })
@@ -577,7 +582,7 @@ test.describe("Reporting — end to end", () => {
       await signInThroughUi(employee, outsider.user);
       await employee.goto("/reports");
       await expect(
-        employee.getByRole("heading", { name: "My reports" }),
+        employee.getByRole("heading", { name: "All reports" }),
       ).toBeVisible();
       await expect(employee.getByText("No reports to show")).toBeVisible();
       await expect(employee.getByText(title)).toHaveCount(0);
@@ -698,24 +703,25 @@ test.describe("Reporting — end to end", () => {
       const filters = page.getByRole("region", { name: "Report filters" });
       await filters.getByLabel("Type").selectOption("DAILY");
       await filters.getByLabel("Author").selectOption(author.id);
-      await filters.getByLabel("Period from (EAT)").fill("2022-12-01");
-      await filters.getByLabel("Period to (EAT)").fill("2022-12-11");
-      await filters.getByRole("button", { name: "Apply" }).click();
+      // The list shows every readable report; the title search keeps out
+      // the linked report above.
+      await filters.getByLabel("Search titles").fill("E2E page");
+      await filters.getByRole("button", { name: "Search" }).click();
       await expect(page.getByText("11 reports", { exact: true })).toBeVisible();
-      await expect(page.getByText("Page 1 of 2")).toBeVisible();
+      const pager = page.getByRole("navigation", {
+        name: "Reports pagination",
+      });
+      await expect(pager).toContainText("Showing 1–10 of 11 reports");
       await expect(
         page.getByRole("button", { name: "E2E page 1", exact: true }),
       ).toHaveCount(0);
-      await page
-        .getByRole("navigation", { name: "Reports pagination" })
-        .getByRole("button", { name: "Next" })
-        .click();
-      await expect(page.getByText("Page 2 of 2")).toBeVisible();
+      await pager.getByRole("button", { name: "Next page" }).click();
+      await expect(pager).toContainText("Showing 11–11 of 11 reports");
       await expect(
         page.getByRole("button", { name: "E2E page 1", exact: true }).first(),
       ).toBeVisible();
       const secondPage = await page.request.get(
-        `${reportsUrl}?authorId=${author.id}&type=DAILY&periodFrom=2022-12-01&periodTo=2022-12-11&page=2&pageSize=10`,
+        `${reportsUrl}?authorId=${author.id}&type=DAILY&q=${encodeURIComponent("E2E page")}&page=2&pageSize=10`,
       );
       expect(secondPage.ok()).toBe(true);
       expect(((await secondPage.json()) as { items: Report[] }).items).toEqual([

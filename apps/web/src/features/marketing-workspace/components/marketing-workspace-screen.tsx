@@ -141,7 +141,7 @@ export function MarketingWorkspaceScreen() {
       {tab === "tasks" ? <TasksScreen /> : null}
       {tab === "campaigns" ? <CampaignsScreen initialType="MARKETING" /> : null}
       {tab === "partners" ? <PartnersScreen /> : null}
-      {tab === "reports" ? <ReportsScreen /> : null}
+      {tab === "reports" ? <ReportsScreen embedded /> : null}
     </div>
   );
 }

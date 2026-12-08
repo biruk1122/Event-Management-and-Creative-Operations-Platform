@@ -73,6 +73,25 @@ const detail: ReportDetail = {
     eventActualPending: null,
   },
 };
+const none = { current: 0, previous: 0 };
+const summary = (from: string, to: string) => ({
+  from,
+  to,
+  previousFrom: from,
+  previousTo: to,
+  unit: "DAY",
+  buckets: [],
+  submitted: { current: 1, previous: 0 },
+  onTimeRate: { current: 100, previous: null },
+  avgReviewHours: { current: null, previous: null },
+  awaitingReview: none,
+  byType: [{ type: "WEEKLY", count: 1 }],
+  byDepartment: [],
+  pipeline: { draft: 0, awaitingReview: 1, approved: 0, returned: 0 },
+  avgApprovalHours: null,
+  departments: [{ id: "department-1", name: "Production" }],
+  asOf: now,
+});
 const ok = (data: unknown, status = 200) => ({ data, response: { status } });
 const fail = (code: string, status: number) => ({
   error: { code, status },
@@ -90,33 +109,34 @@ function access(...keys: string[]): CurrentAccess {
 }
 
 let total: number;
+type GetOptions = {
+  params?: { query?: Record<string, unknown>; path?: { id?: string } };
+};
+const defaultGet = async (path: string, options?: GetOptions) => {
+  if (path === "/api/v1/reports") {
+    const page = Number(options?.params?.query?.page ?? 1);
+    return ok({
+      items:
+        page === 1
+          ? [report()]
+          : [report({ id: "report-2", title: "Other report" })],
+      page,
+      pageSize: 10,
+      total,
+    });
+  }
+  if (path === "/api/v1/reports/summary") {
+    const query = options?.params?.query ?? {};
+    return ok(summary(String(query.from), String(query.to)));
+  }
+  if (path === "/api/v1/reports/{id}") return ok(detail);
+  if (path === "/api/v1/reports/{id}/export") return ok(detail);
+  return ok({ items: [], page: 1, pageSize: 100, total: 0 });
+};
 beforeEach(() => {
   vi.resetAllMocks();
   total = 1;
-  get.mockImplementation(
-    async (
-      path: string,
-      options?: {
-        params?: { query?: Record<string, unknown>; path?: { id?: string } };
-      },
-    ) => {
-      if (path === "/api/v1/reports") {
-        const page = Number(options?.params?.query?.page ?? 1);
-        return ok({
-          items:
-            page === 1
-              ? [report()]
-              : [report({ id: "report-2", title: "Other report" })],
-          page,
-          pageSize: 10,
-          total,
-        });
-      }
-      if (path === "/api/v1/reports/{id}") return ok(detail);
-      if (path === "/api/v1/reports/{id}/export") return ok(detail);
-      return ok({ items: [], page: 1, pageSize: 100, total: 0 });
-    },
-  );
+  get.mockImplementation(defaultGet);
   post.mockResolvedValue(ok(report({ status: "DRAFT" }), 201));
   patch.mockResolvedValue(ok(report({ status: "DRAFT" })));
 });
@@ -139,11 +159,28 @@ describe("ReportsManager", () => {
     total = 12;
     setup();
     expect(await screen.findByText("12 reports")).toBeVisible();
+    // The list opens on every readable report: no date range is sent.
+    const firstList = get.mock.calls.find(
+      (call) => call[0] === "/api/v1/reports",
+    )!;
+    expect(firstList[1].params.query).not.toHaveProperty("from");
+    expect(firstList[1].params.query).not.toHaveProperty("to");
     await user.selectOptions(screen.getByLabelText("Type"), "WEEKLY");
-    await user.selectOptions(screen.getByLabelText("Status"), "SUBMITTED");
-    await user.type(screen.getByLabelText("Period from (EAT)"), "2024-02-01");
-    await user.type(screen.getByLabelText("Period to (EAT)"), "2024-03-01");
+    await user.selectOptions(screen.getByLabelText("Status"), "AWAITING");
+    await user.click(screen.getByRole("button", { name: /Choose dates/ }));
+    const from = screen.getByLabelText("From (EAT)");
+    const to = screen.getByLabelText("To (EAT)");
+    await user.clear(from);
+    await user.type(from, "2024-02-01");
+    await user.clear(to);
+    await user.type(to, "2024-03-01");
     await user.click(screen.getByRole("button", { name: "Apply" }));
+    // The range moves the summary; the list follows it once asked to.
+    await user.click(
+      screen.getByRole("button", { name: "Only this date range" }),
+    );
+    // The range and every filter reach the server together, so it filters
+    // before it paginates.
     await waitFor(() =>
       expect(get).toHaveBeenCalledWith(
         "/api/v1/reports",
@@ -151,15 +188,30 @@ describe("ReportsManager", () => {
           params: {
             query: expect.objectContaining({
               type: "WEEKLY",
-              status: "SUBMITTED",
-              periodFrom: "2024-02-01",
-              periodTo: "2024-03-01",
+              statuses: "SUBMITTED,UNDER_REVIEW",
+              from: "2024-02-01",
+              to: "2024-03-01",
+              page: 1,
             }),
           },
         }),
       ),
     );
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    // The same range drives the summary above the table.
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        "/api/v1/reports/summary",
+        expect.objectContaining({
+          params: {
+            query: expect.objectContaining({
+              from: "2024-02-01",
+              to: "2024-03-01",
+            }),
+          },
+        }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() =>
       expect(get).toHaveBeenCalledWith(
         "/api/v1/reports",
@@ -182,10 +234,12 @@ describe("ReportsManager", () => {
 
   it("does not show metrics when the server denies a selected report", async () => {
     const user = userEvent.setup();
-    get.mockImplementation(async (path: string) =>
+    get.mockImplementation(async (path: string, options?: GetOptions) =>
       path === "/api/v1/reports"
         ? ok({ items: [report()], page: 1, pageSize: 10, total: 1 })
-        : fail("PERMISSION_DENIED", 403),
+        : path === "/api/v1/reports/summary"
+          ? defaultGet(path, options)
+          : fail("PERMISSION_DENIED", 403),
     );
     setup();
     await screen.findByText("1 report");
@@ -217,8 +271,9 @@ describe("ReportsManager", () => {
         }),
       ),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Report draft saved",
+    expect(await screen.findByText(/Report draft saved/)).toHaveAttribute(
+      "role",
+      "status",
     );
     await waitFor(() =>
       expect(
@@ -292,8 +347,9 @@ describe("ReportsManager", () => {
           }),
         ),
       );
-      expect(await screen.findByRole("status")).toHaveTextContent(
-        "Report draft saved",
+      expect(await screen.findByText(/Report draft saved/)).toHaveAttribute(
+        "role",
+        "status",
       );
     } finally {
       vi.unstubAllGlobals();
@@ -323,8 +379,9 @@ describe("ReportsManager", () => {
         expect.objectContaining({ body: { outcome: "REVIEWED" } }),
       ),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Report reviewed",
+    expect(await screen.findByText(/Report reviewed/)).toHaveAttribute(
+      "role",
+      "status",
     );
     expect(
       screen.queryByRole("button", { name: "New report" }),
@@ -334,7 +391,7 @@ describe("ReportsManager", () => {
   it("submits an authored complete draft and exports only the authorized snapshot", async () => {
     const user = userEvent.setup();
     const draft = { ...detail, status: "DRAFT" as const };
-    get.mockImplementation(async (path: string) => {
+    get.mockImplementation(async (path: string, options?: GetOptions) => {
       if (path === "/api/v1/reports")
         return ok({
           items: [report({ status: "DRAFT" })],
@@ -344,6 +401,7 @@ describe("ReportsManager", () => {
         });
       if (path === "/api/v1/reports/{id}") return ok(draft);
       if (path === "/api/v1/reports/{id}/export") return ok(draft);
+      if (path === "/api/v1/reports/summary") return defaultGet(path, options);
       if (path === "/api/v1/reports/eligible-recipients")
         return ok({
           items: [
@@ -390,8 +448,9 @@ describe("ReportsManager", () => {
           }),
         ),
       );
-      expect(await screen.findByRole("status")).toHaveTextContent(
-        "Report submitted",
+      expect(await screen.findByText(/Report submitted/)).toHaveAttribute(
+        "role",
+        "status",
       );
       await user.click(screen.getByRole("button", { name: "Export JSON" }));
       await waitFor(() =>
@@ -410,11 +469,11 @@ describe("ReportsManager", () => {
   });
 
   it("keeps the report list available if optional directory enrichment fails", async () => {
-    get.mockImplementation(async (path: string) => {
+    get.mockImplementation(async (path: string, options?: GetOptions) => {
       if (path === "/api/v1/reports")
         return ok({ items: [report()], page: 1, pageSize: 10, total: 1 });
       if (path === "/api/v1/users") return fail("PERMISSION_DENIED", 403);
-      return ok({ items: [], page: 1, pageSize: 100, total: 0 });
+      return defaultGet(path, options);
     });
     setup(access("user.read"));
     expect(await screen.findByText("1 report")).toBeVisible();
@@ -422,8 +481,13 @@ describe("ReportsManager", () => {
       "Some directory or workspace choices are unavailable",
     );
     expect(
-      screen.getAllByRole("button", { name: /Weekly production/ }),
-    ).toHaveLength(2);
+      screen.getByRole("button", { name: "Weekly production" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: "More actions for Weekly production",
+      }),
+    ).toBeVisible();
   });
 
   it("prevents duplicate reviews and retains focus and notes while a request is pending", async () => {

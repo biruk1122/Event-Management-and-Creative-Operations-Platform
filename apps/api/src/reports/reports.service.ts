@@ -36,6 +36,11 @@ import type {
   UpdateReportDto,
 } from "./dto/report-input.dto.js";
 import type { ListReportsQueryDto } from "./dto/list-reports-query.dto.js";
+import type { ReportsSummaryQueryDto } from "./dto/reports-summary-query.dto.js";
+import {
+  buildReportsSummary,
+  summaryWindow,
+} from "./reports-summary.domain.js";
 import {
   ReportsRepository,
   type ReportRecord,
@@ -47,6 +52,7 @@ import type {
   ReportDetailResponse,
   ReportEligibleRecipientsResponse,
   ReportResponse,
+  ReportsSummaryResponse,
 } from "./reports.contracts.js";
 import {
   reportCampaignRequired,
@@ -437,8 +443,17 @@ export class ReportsService {
         periodTo.getTime() - periodFrom.getTime() > 366 * 86_400_000)
     )
       throw reportInvalidRange();
+    if (!!query.from !== !!query.to) throw reportInvalidRange();
+    const activity =
+      query.from && query.to ? summaryWindow(query.from, query.to) : null;
+    if (query.from && !activity) throw reportInvalidRange();
     const result = await this.repo.list({
       visibility,
+      ...(activity
+        ? { activity: { from: activity.start, to: activity.endExclusive } }
+        : {}),
+      ...(query.statuses?.length ? { statuses: query.statuses } : {}),
+      ...(query.q ? { search: query.q } : {}),
       ...(query.type ? { type: query.type } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.authorId ? { authorId: query.authorId } : {}),
@@ -455,6 +470,61 @@ export class ReportsService {
       page: query.page,
       pageSize: query.pageSize,
       total: result.total,
+    };
+  }
+
+  /**
+   * Reports dashboard summary over the reports the caller may read - the same
+   * visibility as `list` - for an EAT date range and an optional department.
+   */
+  async summary(
+    userId: string,
+    query: ReportsSummaryQueryDto,
+  ): Promise<ReportsSummaryResponse> {
+    const visibility = await this.visibility(userId, "report.read");
+    const window = summaryWindow(query.from, query.to);
+    if (!window) throw reportInvalidRange();
+    const rows = await this.repo.summaryRows({
+      visibility,
+      ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+      from: window.previousStart,
+      to: window.endExclusive,
+    });
+    const summary = buildReportsSummary(window, rows);
+    // Filter options: every department at organization scope; otherwise the
+    // caller's own and overseen departments, never another department's name.
+    const own = visibility.organization
+      ? []
+      : [
+          ...(visibility.departmentId ? [visibility.departmentId] : []),
+          ...(visibility.overseenDepartmentIds ?? []),
+        ];
+    if (!visibility.organization && visibility.selfUserId) {
+      const ownDepartment = await this.repo.findUserDepartmentId(userId);
+      if (ownDepartment) own.push(ownDepartment);
+    }
+    const known = await this.repo.departmentNames(
+      visibility.organization
+        ? "all"
+        : [
+            ...new Set([
+              ...own,
+              ...summary.byDepartment.map((entry) => entry.departmentId),
+            ]),
+          ],
+    );
+    const names = new Map(known.map((entry) => [entry.id, entry.name]));
+    const options = visibility.organization
+      ? known
+      : known.filter((entry) => own.includes(entry.id));
+    return {
+      ...summary,
+      byDepartment: summary.byDepartment.map((entry) => ({
+        ...entry,
+        name: names.get(entry.departmentId) ?? "Unknown department",
+      })),
+      departments: options,
+      asOf: new Date().toISOString(),
     };
   }
 

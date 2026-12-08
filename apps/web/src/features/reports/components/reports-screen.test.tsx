@@ -29,6 +29,30 @@ beforeEach(() => {
         data: { items: [], page: 1, pageSize: 10, total: 0 },
         response: { status: 200 },
       };
+    if (path === "/api/v1/reports/summary") {
+      const zero = { current: 0, previous: 0 };
+      return {
+        data: {
+          from: "2024-02-04",
+          to: "2024-03-04",
+          previousFrom: "2024-01-05",
+          previousTo: "2024-02-03",
+          unit: "WEEK",
+          buckets: [],
+          submitted: zero,
+          onTimeRate: { current: null, previous: null },
+          avgReviewHours: { current: null, previous: null },
+          awaitingReview: zero,
+          byType: [],
+          byDepartment: [],
+          pipeline: { draft: 0, awaitingReview: 0, approved: 0, returned: 0 },
+          avgApprovalHours: null,
+          departments: [],
+          asOf: "2024-03-04T10:00:00.000Z",
+        },
+        response: { status: 200 },
+      };
+    }
     return { data: undefined, response: { status: 404 } };
   });
 });

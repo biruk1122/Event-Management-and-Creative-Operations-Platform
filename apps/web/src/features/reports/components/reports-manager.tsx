@@ -17,6 +17,7 @@ import { listWorkspaces } from "@/features/workspaces/api/workspaces-gateway";
 import {
   exportReport,
   getReport,
+  getReportsSummary,
   listReportRecipients,
   listReports,
   ReportsRequestError,
@@ -29,15 +30,32 @@ import {
   type ReportFilters,
   type ReviewOutcome,
 } from "../lib/report-presentation";
+import {
+  type DashboardRange,
+  presetRange,
+  todayInAppZone,
+} from "../lib/reports-dashboard";
 import { ReportsWorkspace } from "./reports-workspace";
 
 const PAGE_SIZE = 10;
-const INITIAL_FILTERS: ReportFilters = {
-  type: null,
-  status: null,
-  periodFrom: "",
-  periodTo: "",
-};
+
+/** The summary opens on the last 30 EAT days; the list opens on every
+ * report the caller may read, with no filters. */
+function initialState(): { range: DashboardRange; filters: ReportFilters } {
+  return {
+    range: presetRange("30d", todayInAppZone()),
+    filters: { type: null, status: null, periodFrom: "", periodTo: "" },
+  };
+}
+
+function scopeOf(access: CurrentAccess) {
+  const scopes = access.grants
+    .filter((grant) => grant.permissionKey === "report.read")
+    .map((grant) => grant.scope);
+  if (scopes.includes("ORGANIZATION")) return "ORGANIZATION" as const;
+  if (scopes.includes("DEPARTMENT")) return "DEPARTMENT" as const;
+  return "SELF" as const;
+}
 
 type Notice = { kind: "success" | "error"; message: string };
 
@@ -64,8 +82,11 @@ function downloadReport(id: string, content: unknown) {
 export function ReportsManager({
   access,
   readOnly = false,
+  embedded = false,
 }: {
   access: CurrentAccess;
+  /** Shown inside another workspace's tab rather than as the page. */
+  embedded?: boolean;
   /** No create or submit controls (EVE-229 oversight); review stays. */
   readOnly?: boolean;
 }) {
@@ -76,7 +97,9 @@ export function ReportsManager({
     ? { ...granted, canCreate: false, canSubmit: false, canAttach: false }
     : granted;
   const kinds = readableKinds(access);
-  const [filters, setFilters] = useState<ReportFilters>(INITIAL_FILTERS);
+  const [initial] = useState(initialState);
+  const [range, setRange] = useState<DashboardRange>(initial.range);
+  const [filters, setFilters] = useState<ReportFilters>(initial.filters);
   const [page, setPage] = useState(1);
   // A notification link opens the page with `?report=<id>` already selected.
   const linkedReportId = useSearchParams()?.get("report") ?? null;
@@ -89,6 +112,20 @@ export function ReportsManager({
   const listQuery = useQuery({
     queryKey: keys.list(params),
     queryFn: ({ signal }) => listReports(params, signal),
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+  // The summary follows the range and department. The list shows every
+  // readable report unless "Only this date range" is on; type, stage,
+  // search, author and workspace narrow the list only.
+  const summaryParams = {
+    from: range.from,
+    to: range.to,
+    departmentId: filters.departmentId ?? null,
+  };
+  const summaryQuery = useQuery({
+    queryKey: [...keys.all, "summary", summaryParams],
+    queryFn: ({ signal }) => getReportsSummary(summaryParams, signal),
     retry: false,
     refetchOnWindowFocus: true,
   });
@@ -195,16 +232,28 @@ export function ReportsManager({
       ),
     [usersQuery.data],
   );
+  // Names the caller may see: the directory (management) plus the summary's
+  // own department names, which the API limits to the caller's scope.
   const departmentNames = useMemo(
     () =>
-      Object.fromEntries(
-        (departmentsQuery.data?.items ?? []).map((department) => [
+      Object.fromEntries([
+        ...(summaryQuery.data?.departments ?? []).map((department) => [
           department.id,
           department.name,
         ]),
-      ),
-    [departmentsQuery.data],
+        ...(summaryQuery.data?.byDepartment ?? []).map((department) => [
+          department.departmentId,
+          department.name,
+        ]),
+        ...(departmentsQuery.data?.items ?? []).map((department) => [
+          department.id,
+          department.name,
+        ]),
+      ]),
+    [departmentsQuery.data, summaryQuery.data],
   );
+  const scope = scopeOf(access);
+  const departmentOptions = summaryQuery.data?.departments ?? [];
 
   const authError =
     listQuery.error instanceof ReportsRequestError &&
@@ -391,8 +440,60 @@ export function ReportsManager({
       }
       onRetry={() => {
         void listQuery.refetch();
+        void summaryQuery.refetch();
         if (selectedId) void detailQuery.refetch();
         if (kinds.length > 0) void workspacesQuery.refetch();
+      }}
+      summary={summaryQuery.data}
+      summaryState={
+        summaryQuery.isError
+          ? "error"
+          : summaryQuery.isPending
+            ? "loading"
+            : "ready"
+      }
+      summaryError={
+        summaryQuery.error instanceof Error
+          ? summaryQuery.error.message
+          : undefined
+      }
+      range={range}
+      departmentOptions={departmentOptions}
+      scopeLabel={
+        scope === "ORGANIZATION"
+          ? "All departments"
+          : scope === "DEPARTMENT"
+            ? access.department
+              ? `${access.department.name} department`
+              : "Your department"
+            : "Your reports"
+      }
+      allDepartmentsLabel={
+        scope === "ORGANIZATION"
+          ? "All departments"
+          : departmentOptions.length > 1
+            ? "All my departments"
+            : "All my reports"
+      }
+      canReviewAny={abilities.canReview}
+      embedded={embedded}
+      onRetrySummary={() => void summaryQuery.refetch()}
+      onRangeChange={(next) => {
+        setRange(next);
+        // The list follows the range only while "Only this date range" is on.
+        if (filters.from)
+          setFilters({ ...filters, from: next.from, to: next.to });
+        setPage(1);
+        setSelectedId(null);
+        setNotice(null);
+      }}
+      onClearFilters={() => {
+        const fresh = initialState();
+        setRange(fresh.range);
+        setFilters(fresh.filters);
+        setPage(1);
+        setSelectedId(null);
+        setNotice(null);
       }}
       onFiltersChange={(next) => {
         setFilters(next);

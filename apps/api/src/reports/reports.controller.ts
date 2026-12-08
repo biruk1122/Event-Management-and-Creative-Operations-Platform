@@ -36,6 +36,7 @@ import type { RequestWithContext } from "../common/http/request-with-context.js"
 import { RequirePermissions } from "../common/security/permissions.decorator.js";
 import { PermissionsGuard } from "../common/security/permissions.guard.js";
 import { ListReportsQueryDto } from "./dto/list-reports-query.dto.js";
+import { ReportsSummaryQueryDto } from "./dto/reports-summary-query.dto.js";
 import {
   CreateReportDto,
   ReviewReportDto,
@@ -48,6 +49,7 @@ import {
   ReportEligibleRecipientsResponse,
   ReportDetailResponse,
   ReportResponse,
+  ReportsSummaryResponse,
 } from "./reports.contracts.js";
 import { ReportsService } from "./reports.service.js";
 
@@ -77,6 +79,21 @@ export class ReportsController {
     @Query() query: ListReportsQueryDto,
   ): Promise<PaginatedReportsResponse> {
     return this.reports.list(actingUserId(req), query);
+  }
+
+  @Get("summary")
+  @RequirePermissions("report.read")
+  @ApiOperation({
+    summary:
+      "Reporting summary (volume, timeliness, review progress) over the reports visible to the caller",
+  })
+  @ApiOkResponse({ type: ReportsSummaryResponse })
+  @ApiBadRequestResponse({ type: ProblemDetails })
+  summary(
+    @Req() req: RequestWithContext,
+    @Query() query: ReportsSummaryQueryDto,
+  ): Promise<ReportsSummaryResponse> {
+    return this.reports.summary(actingUserId(req), query);
   }
 
   @Get("eligible-recipients")

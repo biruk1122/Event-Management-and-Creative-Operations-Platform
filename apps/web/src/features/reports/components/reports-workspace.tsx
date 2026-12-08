@@ -1,22 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  CalendarDays,
-  ClipboardList,
-  FilePlus2,
-  SlidersHorizontal,
-} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import {
   NARRATIVE_FIELDS,
-  REPORT_STATUSES,
-  REPORT_TYPES,
   STATUS_LABELS,
   TYPE_LABELS,
   periodLabel,
@@ -26,12 +17,30 @@ import {
   type ReportDetail,
   type ReportFilters,
   type ReportList,
-  type ReportStatus,
-  type ReportType,
   type ReviewOutcome,
   reportPersonName,
 } from "../lib/report-presentation";
+import {
+  type DashboardRange,
+  presetRange,
+  type ReportsSummary,
+  STAGE_STATUSES,
+  stageOf,
+  todayInAppZone,
+} from "../lib/reports-dashboard";
 import { ReportDraftForm, type WorkspaceChoice } from "./report-draft-form";
+import {
+  Categories,
+  cx,
+  Departments,
+  ExportMenu,
+  Kpis,
+  Pipeline,
+  RangeControls,
+  VolumeChart,
+} from "./reports-overview";
+import { ReportsTable } from "./reports-table";
+import pageStyles from "./reports-page.module.css";
 import { ReportActionButton } from "./report-action-button";
 import styles from "./reports.module.css";
 
@@ -86,7 +95,24 @@ export interface ReportsWorkspaceProps {
   busy?: boolean;
   notice?: { kind: "success" | "error"; message: string } | null;
   errorMessage?: string | undefined;
+  /** The Reports page summary for the active range and department. */
+  summary?: ReportsSummary | undefined;
+  summaryState?: "loading" | "error" | "ready";
+  summaryError?: string | undefined;
+  /** The page's date range; every section and the list follow it. */
+  range?: DashboardRange;
+  /** Departments the caller may filter by (from the summary). */
+  departmentOptions?: readonly { id: string; name: string }[];
+  scopeLabel?: string;
+  allDepartmentsLabel?: string;
+  /** May act on reports awaiting review ("Review N now"). */
+  canReviewAny?: boolean;
+  /** Rendered inside another workspace's tab: no page heading level 1. */
+  embedded?: boolean;
   onRetry?: () => void;
+  onRetrySummary?: () => void;
+  onRangeChange?: (range: DashboardRange) => void;
+  onClearFilters?: () => void;
   onFiltersChange?: (filters: ReportFilters) => void;
   onPageChange?: (page: number) => void;
   onSelect?: (id: string | null) => void;
@@ -517,126 +543,6 @@ function ReportDetailPanel({
   );
 }
 
-function ReportRows({
-  items,
-  currentUserId,
-  audience,
-  authorNames,
-  departmentNames,
-  onSelect,
-  busy,
-}: {
-  items: readonly Report[];
-  currentUserId: string;
-  audience: ReportsWorkspaceProps["audience"];
-  authorNames: Readonly<Record<string, string>>;
-  departmentNames: Readonly<Record<string, string>>;
-  onSelect?: ((id: string) => void) | undefined;
-  busy: boolean;
-}) {
-  const owner = (report: Report) =>
-    report.authorId === currentUserId
-      ? "You"
-      : (authorNames[report.authorId] ?? `User ${report.authorId}`);
-  const department = (report: Report) =>
-    report.departmentId
-      ? (departmentNames[report.departmentId] ??
-        `Department ${report.departmentId}`)
-      : "No department";
-
-  return (
-    <>
-      <div className={`${styles.panel} hidden overflow-x-auto md:block`}>
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Reports on this page</caption>
-          <thead className="bg-muted/40 text-muted-foreground">
-            <tr>
-              <th scope="col" className="px-4 py-3 font-medium">
-                Report
-              </th>
-              <th scope="col" className="px-4 py-3 font-medium">
-                Period (EAT)
-              </th>
-              {audience === "management" ? (
-                <th scope="col" className="px-4 py-3 font-medium">
-                  Owner / department
-                </th>
-              ) : null}
-              <th scope="col" className="px-4 py-3 font-medium">
-                Status
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {items.map((report) => (
-              <tr key={report.id} className={styles.row}>
-                <th scope="row" className="px-4 py-3 text-left font-medium">
-                  <button
-                    type="button"
-                    className="rounded text-left underline-offset-4 hover:underline focus-visible:outline-2"
-                    aria-disabled={busy || undefined}
-                    onClick={() => {
-                      if (!busy) onSelect?.(report.id);
-                    }}
-                  >
-                    {report.title}
-                  </button>
-                  <span className="text-muted-foreground block text-xs font-normal">
-                    {TYPE_LABELS[report.type]}
-                  </span>
-                </th>
-                <td className="px-4 py-3 tabular-nums">
-                  {periodLabel(report)}
-                </td>
-                {audience === "management" ? (
-                  <td className="px-4 py-3">
-                    {owner(report)}
-                    <span className="text-muted-foreground block text-xs">
-                      {department(report)}
-                    </span>
-                  </td>
-                ) : null}
-                <td className="px-4 py-3">
-                  <Badge variant={statusVariant(report.status)}>
-                    {STATUS_LABELS[report.status]}
-                  </Badge>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <ul className="space-y-3 md:hidden">
-        {items.map((report) => (
-          <li key={report.id} className={`${styles.panel} p-4`}>
-            <button
-              type="button"
-              className="w-full rounded text-left focus-visible:outline-2"
-              aria-disabled={busy || undefined}
-              onClick={() => {
-                if (!busy) onSelect?.(report.id);
-              }}
-            >
-              <span className="font-medium">{report.title}</span>
-              <span className="text-muted-foreground mt-1 block text-sm">
-                {TYPE_LABELS[report.type]} · {periodLabel(report)}
-              </span>
-              {audience === "management" ? (
-                <span className="text-muted-foreground mt-1 block text-sm">
-                  {owner(report)} · {department(report)}
-                </span>
-              ) : null}
-              <Badge variant={statusVariant(report.status)} className="mt-2">
-                {STATUS_LABELS[report.status]}
-              </Badge>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 export function ReportsWorkspace({
   state,
   audience,
@@ -652,6 +558,7 @@ export function ReportsWorkspace({
   departmentNames = {},
   canCreate = false,
   canReview = false,
+  canReviewAny = false,
   isSuperAdmin = false,
   recipients = [],
   recipientsLoading = false,
@@ -661,8 +568,19 @@ export function ReportsWorkspace({
   busy = false,
   notice,
   errorMessage,
+  summary,
+  summaryState = "ready",
+  summaryError,
+  range,
+  departmentOptions = [],
+  scopeLabel = "Your reports",
+  allDepartmentsLabel = "All departments",
+  embedded = false,
   onRetry,
+  onRetrySummary,
+  onRangeChange,
   onFiltersChange,
+  onClearFilters,
   onPageChange,
   onSelect,
   onSaveDraft,
@@ -673,49 +591,27 @@ export function ReportsWorkspace({
 }: ReportsWorkspaceProps) {
   const [editing, setEditing] = useState<ReportDetail | "new" | null>(null);
   const [focusVersion, setFocusVersion] = useState(0);
+  const [today] = useState(() => todayInAppZone());
   const newReportRef = useRef<HTMLButtonElement>(null);
+  const restoreNewFocus = useRef(false);
+  // The New report button is disabled while the editor is open, so focus
+  // returns to it only after the editor has closed.
+  useEffect(() => {
+    if (editing !== null || !restoreNewFocus.current) return;
+    restoreNewFocus.current = false;
+    newReportRef.current?.focus();
+  }, [editing]);
   function closeEditor() {
     setEditing(null);
     setFocusVersion((version) => version + 1);
-    if (!selectedId) newReportRef.current?.focus();
+    if (!selectedId) restoreNewFocus.current = true;
   }
-  const [draftFilters, setDraftFilters] = useState(filters);
-  const incompleteRange =
-    Boolean(draftFilters.periodFrom) !== Boolean(draftFilters.periodTo);
-  const reversedRange = Boolean(
-    draftFilters.periodFrom &&
-    draftFilters.periodTo &&
-    draftFilters.periodFrom > draftFilters.periodTo,
-  );
-  const overlongRange = Boolean(
-    draftFilters.periodFrom &&
-    draftFilters.periodTo &&
-    (Date.parse(`${draftFilters.periodTo}T00:00:00Z`) -
-      Date.parse(`${draftFilters.periodFrom}T00:00:00Z`)) /
-      86_400_000 >
-      366,
-  );
-  const pageCount = list
-    ? Math.max(1, Math.ceil(list.total / list.pageSize))
-    : 1;
+  const activeRange: DashboardRange = range ?? presetRange("30d", today);
+  const change = (next: Partial<ReportFilters>) =>
+    onFiltersChange?.({ ...filters, ...next });
 
   if (state === "denied")
     return <p role="alert">You do not have access to reports.</p>;
-  if (state === "loading")
-    return (
-      <p role="status" className={`${styles.panel} p-6`}>
-        Loading reports…
-      </p>
-    );
-  if (state === "error")
-    return (
-      <div role="alert" className={`${styles.panel} space-y-3 p-6`}>
-        <p>{errorMessage ?? "We could not load reports."}</p>
-        <Button variant="outline" onClick={onRetry}>
-          Try again
-        </Button>
-      </div>
-    );
   if (state === "unavailable")
     return (
       <div role="status" className="rounded-xl border border-dashed p-6">
@@ -727,8 +623,20 @@ export function ReportsWorkspace({
       </div>
     );
 
+  const Title = embedded ? "h2" : "h1";
+  const exportLabels = {
+    author: (report: Report) =>
+      report.author
+        ? reportPersonName(report.author)
+        : (authorNames[report.authorId] ?? ""),
+    department: (report: Report) =>
+      report.departmentId
+        ? (departmentNames[report.departmentId] ?? "")
+        : "No department",
+  };
+
   return (
-    <div className={`${styles.workspace} space-y-6`}>
+    <div className={cx(pageStyles.page, embedded && pageStyles.embedded)}>
       {notice ? (
         <p
           role={notice.kind === "error" ? "alert" : "status"}
@@ -737,327 +645,126 @@ export function ReportsWorkspace({
           {notice.message}
         </p>
       ) : null}
-      <div
-        className={`${styles.header} flex flex-wrap items-center justify-between gap-4`}
-      >
-        <div>
-          <p className="text-primary mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide uppercase">
-            <ClipboardList aria-hidden="true" className="size-4" /> Work
-            reporting
-          </p>
-          <h2 className="text-2xl font-semibold tracking-tight">
-            {audience === "management" ? "Team reports" : "My reports"}
-          </h2>
-          <p className="text-muted-foreground text-sm">
-            {list
-              ? `${list.total} report${list.total === 1 ? "" : "s"}`
-              : "Report list unavailable"}
+
+      <div className={pageStyles.top}>
+        <div className={pageStyles.intro}>
+          <div className={pageStyles.titleRow}>
+            <Title className={pageStyles.title}>Reports</Title>
+            <span className={pageStyles.chip}>{scopeLabel}</span>
+          </div>
+          <p className={pageStyles.lead}>
+            How reporting is moving across teams: volume, timeliness and review
+            progress.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {onRetry ? (
-            <ReportActionButton variant="outline" busy={busy} onClick={onRetry}>
-              Refresh reports
-            </ReportActionButton>
-          ) : null}
-          {canCreate && onSaveDraft ? (
-            <ReportActionButton
-              ref={newReportRef}
-              busy={busy || editing !== null}
-              onClick={() => setEditing("new")}
+        <div className={cx(pageStyles.filters, pageStyles.noPrint)}>
+          <RangeControls
+            range={activeRange}
+            onPreset={(preset) => onRangeChange?.(presetRange(preset, today))}
+            onCustom={(next) => onRangeChange?.(next)}
+          />
+          <div>
+            <label htmlFor="reports-department" className={pageStyles.srOnly}>
+              Department
+            </label>
+            <select
+              id="reports-department"
+              className={pageStyles.select}
+              value={filters.departmentId ?? ""}
+              disabled={departmentOptions.length === 0}
+              onChange={(event) =>
+                change({ departmentId: event.target.value || null })
+              }
             >
-              <FilePlus2 aria-hidden="true" />
-              New report
-            </ReportActionButton>
-          ) : null}
+              <option value="">{allDepartmentsLabel}</option>
+              {departmentOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <ExportMenu filters={filters} label={exportLabels} />
         </div>
       </div>
 
-      <div
-        className="flex flex-wrap justify-center gap-3"
-        aria-label="Reporting periods"
-      >
-        {REPORT_TYPES.map((type) => (
-          <div
-            key={type}
-            className={`${styles.panel} flex w-full shrink grow-0 basis-64 items-start gap-3 p-4 @min-[48rem]:basis-72`}
-          >
-            <span className="bg-secondary text-secondary-foreground rounded-lg p-2">
-              <CalendarDays aria-hidden="true" className="size-5" />
-            </span>
-            <div>
-              <p className="font-semibold">{TYPE_LABELS[type]}</p>
-              <p className="text-muted-foreground mt-1 text-sm">
-                {type === "DAILY"
-                  ? "One day of progress and next steps."
-                  : type === "WEEKLY"
-                    ? "Seven days of achievements and challenges."
-                    : "A calendar month of work and performance."}
-              </p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <section
-        aria-label="Report filters"
-        className={`${styles.panel} grid gap-4 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3 lg:items-end`}
-      >
-        <h3 className="flex items-center gap-2 font-semibold sm:col-span-2 lg:col-span-3">
-          <SlidersHorizontal aria-hidden="true" className="size-4" />
-          Find reports
-        </h3>
-        <div className="space-y-1">
-          <Label htmlFor="report-filter-type">Type</Label>
-          <select
-            id="report-filter-type"
-            value={draftFilters.type ?? ""}
-            onChange={(event) =>
-              setDraftFilters({
-                ...draftFilters,
-                type: event.target.value
-                  ? (event.target.value as ReportType)
-                  : null,
-              })
-            }
-            className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-          >
-            <option value="">All types</option>
-            {REPORT_TYPES.map((value) => (
-              <option key={value} value={value}>
-                {TYPE_LABELS[value]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="report-filter-status">Status</Label>
-          <select
-            id="report-filter-status"
-            value={draftFilters.status ?? ""}
-            onChange={(event) =>
-              setDraftFilters({
-                ...draftFilters,
-                status: event.target.value
-                  ? (event.target.value as ReportStatus)
-                  : null,
-              })
-            }
-            className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-          >
-            <option value="">All statuses</option>
-            {REPORT_STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {STATUS_LABELS[value]}
-              </option>
-            ))}
-          </select>
-        </div>
-        {audience === "management" && Object.keys(authorNames).length > 0 ? (
-          <div className="space-y-1">
-            <Label htmlFor="report-filter-author">Author</Label>
-            <select
-              id="report-filter-author"
-              value={draftFilters.authorId ?? ""}
-              onChange={(event) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  authorId: event.target.value || null,
-                })
-              }
-              className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
+      {summaryState === "error" ? (
+        <div role="alert" className={pageStyles.notice}>
+          <span>{summaryError ?? "The report summary is unavailable."}</span>
+          {onRetrySummary ? (
+            <button
+              type="button"
+              className={pageStyles.smallButton}
+              onClick={onRetrySummary}
             >
-              <option value="">All authors</option>
-              {Object.entries(authorNames).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-        {audience === "management" &&
-        Object.keys(departmentNames).length > 0 ? (
-          <div className="space-y-1">
-            <Label htmlFor="report-filter-department">Department</Label>
-            <select
-              id="report-filter-department"
-              value={draftFilters.departmentId ?? ""}
-              onChange={(event) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  departmentId: event.target.value || null,
-                })
-              }
-              className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-            >
-              <option value="">All departments</option>
-              {Object.entries(departmentNames).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-        {workspaces.length > 0 ? (
-          <div className="space-y-1">
-            <Label htmlFor="report-filter-workspace">Workspace</Label>
-            <select
-              id="report-filter-workspace"
-              value={draftFilters.workspaceId ?? ""}
-              onChange={(event) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  workspaceId: event.target.value || null,
-                })
-              }
-              className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
-            >
-              <option value="">All workspaces</option>
-              {workspaces.map((workspace) => (
-                <option key={workspace.id} value={workspace.id}>
-                  {workspace.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-        <div className="space-y-1">
-          <Label htmlFor="report-filter-from">Period from (EAT)</Label>
-          <Input
-            id="report-filter-from"
-            type="date"
-            value={draftFilters.periodFrom}
-            onChange={(event) =>
-              setDraftFilters({
-                ...draftFilters,
-                periodFrom: event.target.value,
-              })
-            }
-          />
+              Retry summary
+            </button>
+          ) : null}
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="report-filter-to">Period to (EAT)</Label>
-          <Input
-            id="report-filter-to"
-            type="date"
-            value={draftFilters.periodTo}
-            onChange={(event) =>
-              setDraftFilters({ ...draftFilters, periodTo: event.target.value })
-            }
-          />
-        </div>
-        <div className="flex gap-2">
-          <ReportActionButton
-            busy={busy}
-            disabled={
-              incompleteRange ||
-              reversedRange ||
-              overlongRange ||
-              !onFiltersChange
-            }
-            onClick={() => onFiltersChange?.(draftFilters)}
-          >
-            Apply
-          </ReportActionButton>
-          <ReportActionButton
-            busy={busy}
-            variant="outline"
-            disabled={!onFiltersChange}
-            onClick={() => {
-              const inbox: ReportFilters = {
-                ...EMPTY_FILTERS,
-                status: "SUBMITTED",
-                toMe: true,
-              };
-              setDraftFilters(inbox);
-              onFiltersChange?.(inbox);
-            }}
-          >
-            Awaiting my review
-          </ReportActionButton>
-          <ReportActionButton
-            busy={busy}
-            variant="outline"
-            onClick={() => {
-              setDraftFilters(EMPTY_FILTERS);
-              onFiltersChange?.(EMPTY_FILTERS);
-            }}
-          >
-            Clear
-          </ReportActionButton>
-        </div>
-        {incompleteRange || reversedRange || overlongRange ? (
-          <p
-            role="alert"
-            className="text-destructive text-sm sm:col-span-2 lg:col-span-3"
-          >
-            {incompleteRange
-              ? "Enter both period dates or leave both blank."
-              : reversedRange
-                ? "Period end must be on or after period start."
-                : "Choose a range of at most 366 days."}
-          </p>
-        ) : null}
-      </section>
-
-      {!list ? (
-        <div role="alert" className="rounded-xl border p-4">
-          The report list is unavailable.{" "}
-          <Button variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
-        </div>
-      ) : list.items.length === 0 ? (
-        <div className={`${styles.panel} border-dashed p-8 text-center`}>
-          <ClipboardList
-            aria-hidden="true"
-            className="text-primary mx-auto mb-3 size-8"
-          />
-          <p className="font-medium">No reports to show</p>
-          <p className="text-muted-foreground mt-1 text-sm">
-            Adjust the filters, or create a report if you have permission.
-          </p>
-        </div>
-      ) : (
-        <ReportRows
-          items={list.items}
-          currentUserId={currentUserId}
-          audience={audience}
-          authorNames={authorNames}
-          departmentNames={departmentNames}
-          onSelect={onSelect}
-          busy={busy}
-        />
-      )}
-
-      {list && pageCount > 1 ? (
-        <nav
-          aria-label="Reports pagination"
-          className="flex items-center justify-between gap-3"
-        >
-          <ReportActionButton
-            busy={busy}
-            variant="outline"
-            disabled={list.page <= 1}
-            onClick={() => onPageChange?.(list.page - 1)}
-          >
-            Previous
-          </ReportActionButton>
-          <span className="text-muted-foreground text-sm">
-            Page {list.page} of {pageCount}
-          </span>
-          <ReportActionButton
-            busy={busy}
-            variant="outline"
-            disabled={list.page >= pageCount}
-            onClick={() => onPageChange?.(list.page + 1)}
-          >
-            Next
-          </ReportActionButton>
-        </nav>
+      ) : summaryState === "loading" ? (
+        <p role="status" className={pageStyles.srOnly}>
+          Loading the reports summary…
+        </p>
       ) : null}
+
+      <Kpis summary={summary} />
+
+      {summary ? (
+        <>
+          <div className={pageStyles.row}>
+            <VolumeChart summary={summary} range={activeRange} />
+            <Categories
+              summary={summary}
+              selected={filters.type}
+              onSelect={(type) => change({ type })}
+            />
+          </div>
+          <div className={pageStyles.grid2}>
+            <Departments summary={summary} />
+            <Pipeline
+              summary={summary}
+              selected={stageOf(filters.statuses)}
+              canReview={canReviewAny}
+              onSelect={(stage) =>
+                change({
+                  statuses: stage ? STAGE_STATUSES[stage] : null,
+                  status: null,
+                })
+              }
+            />
+          </div>
+        </>
+      ) : null}
+
+      <ReportsTable
+        ref={newReportRef}
+        list={list}
+        state={
+          state === "loading"
+            ? "loading"
+            : state === "error"
+              ? "error"
+              : "ready"
+        }
+        errorMessage={errorMessage}
+        filters={filters}
+        range={activeRange}
+        audience={audience}
+        currentUserId={currentUserId}
+        authorNames={authorNames}
+        departmentNames={departmentNames}
+        workspaces={workspaces}
+        busy={busy}
+        canCreate={canCreate && Boolean(onSaveDraft)}
+        creating={editing !== null}
+        onNew={() => setEditing("new")}
+        onRetry={onRetry}
+        onFiltersChange={change}
+        onClearFilters={() => onClearFilters?.()}
+        onPageChange={(page) => onPageChange?.(page)}
+        onSelect={onSelect}
+        onExport={onExport}
+      />
 
       {selectedId ? (
         detailState === "loading" ? (
@@ -1082,7 +789,9 @@ export function ReportsWorkspace({
             authorName={
               detail.authorId === currentUserId
                 ? "You"
-                : (authorNames[detail.authorId] ?? `User ${detail.authorId}`)
+                : detail.author
+                  ? reportPersonName(detail.author)
+                  : (authorNames[detail.authorId] ?? `User ${detail.authorId}`)
             }
             departmentName={
               detail.departmentId

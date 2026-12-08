@@ -5,9 +5,11 @@ import {
   IsEnum,
   IsInt,
   IsOptional,
+  IsString,
   IsUUID,
   Matches,
   Max,
+  MaxLength,
   Min,
 } from "class-validator";
 
@@ -24,6 +26,49 @@ export class ListReportsQueryDto {
   @IsOptional()
   @IsEnum(ReportStatus)
   status?: ReportStatus;
+  @ApiPropertyOptional({
+    enum: ReportStatus,
+    isArray: true,
+    description:
+      "Any of these statuses, comma-separated (e.g. SUBMITTED,UNDER_REVIEW). Takes precedence over status.",
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string"
+      ? value.split(",").filter(Boolean)
+      : Array.isArray(value)
+        ? (value as unknown[]).flatMap((item) => String(item).split(","))
+        : value,
+  )
+  @IsEnum(ReportStatus, { each: true })
+  statuses?: ReportStatus[];
+  @ApiPropertyOptional({
+    maxLength: 100,
+    description: "Case-insensitive search in report titles.",
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string" ? value.trim() : value,
+  )
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+  @ApiPropertyOptional({
+    format: "date",
+    description:
+      "First EAT day of the activity range, inclusive: a report's latest submission, or its creation for a never-submitted draft. Requires to; at most 366 days.",
+  })
+  @IsOptional()
+  @Matches(DATE)
+  from?: string;
+  @ApiPropertyOptional({
+    format: "date",
+    description:
+      "Last EAT day of the activity range, inclusive. Requires from.",
+  })
+  @IsOptional()
+  @Matches(DATE)
+  to?: string;
   @ApiPropertyOptional({ format: "uuid" })
   @IsOptional()
   @IsUUID()

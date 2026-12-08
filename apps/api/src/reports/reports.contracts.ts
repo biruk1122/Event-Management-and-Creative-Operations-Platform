@@ -166,3 +166,101 @@ export class ReportFactsResponse {
 export class ReportDetailResponse extends ReportResponse {
   @ApiProperty({ type: ReportFactsResponse }) facts!: ReportFactsResponse;
 }
+
+export class ReportsSummaryComparison {
+  @ApiProperty({ type: Number, nullable: true }) current!: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: "The same measure for the equally long range just before.",
+  })
+  previous!: number | null;
+}
+
+export class ReportsSummaryBucket {
+  @ApiProperty({ format: "date-time" }) start!: string;
+  @ApiProperty({ format: "date-time", description: "Exclusive." }) end!: string;
+  @ApiProperty() submitted!: number;
+  @ApiProperty() onTime!: number;
+  @ApiProperty({ type: Number, nullable: true }) avgReviewHours!: number | null;
+  @ApiProperty() awaitingReview!: number;
+}
+
+export class ReportsSummaryTypeCount {
+  @ApiProperty({ enum: ReportType }) type!: ReportType;
+  @ApiProperty() count!: number;
+}
+
+export class ReportsSummaryDepartment {
+  @ApiProperty({ format: "uuid" }) departmentId!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() submitted!: number;
+  @ApiProperty() onTime!: number;
+  @ApiProperty({ description: "Whole percent, 0-100." }) onTimeRate!: number;
+}
+
+export class ReportsSummaryPipeline {
+  @ApiProperty() draft!: number;
+  @ApiProperty({ description: "Submitted or under review." })
+  awaitingReview!: number;
+  @ApiProperty({ description: "Reviewed (accepted)." }) approved!: number;
+  @ApiProperty({ description: "Changes requested." }) returned!: number;
+}
+
+export class ReportsSummaryDepartmentOption {
+  @ApiProperty({ format: "uuid" }) id!: string;
+  @ApiProperty() name!: string;
+}
+
+export class ReportsSummaryResponse {
+  @ApiProperty({ format: "date", description: "Inclusive EAT date." })
+  from!: string;
+  @ApiProperty({ format: "date", description: "Inclusive EAT date." })
+  to!: string;
+  @ApiProperty({ format: "date" }) previousFrom!: string;
+  @ApiProperty({ format: "date" }) previousTo!: string;
+  @ApiProperty({ enum: ["HOUR2", "DAY", "WEEK", "MONTH"] })
+  unit!: "HOUR2" | "DAY" | "WEEK" | "MONTH";
+  @ApiProperty({ type: [ReportsSummaryBucket] })
+  buckets!: ReportsSummaryBucket[];
+  @ApiProperty({
+    type: ReportsSummaryComparison,
+    description: "Reports submitted in the range (EAT).",
+  })
+  submitted!: ReportsSummaryComparison;
+  @ApiProperty({
+    type: ReportsSummaryComparison,
+    description:
+      "Whole percent of reports submitted before the end of their period's last EAT day.",
+  })
+  onTimeRate!: ReportsSummaryComparison;
+  @ApiProperty({
+    type: ReportsSummaryComparison,
+    description: "Mean hours from submission to the review decision.",
+  })
+  avgReviewHours!: ReportsSummaryComparison;
+  @ApiProperty({
+    type: ReportsSummaryComparison,
+    description:
+      "Reports submitted in the range (EAT) that still await review.",
+  })
+  awaitingReview!: ReportsSummaryComparison;
+  @ApiProperty({ type: [ReportsSummaryTypeCount] })
+  byType!: ReportsSummaryTypeCount[];
+  @ApiProperty({ type: [ReportsSummaryDepartment] })
+  byDepartment!: ReportsSummaryDepartment[];
+  @ApiProperty({ type: ReportsSummaryPipeline })
+  pipeline!: ReportsSummaryPipeline;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: "Mean hours from submission to approval, approved reports.",
+  })
+  avgApprovalHours!: number | null;
+  @ApiProperty({
+    type: [ReportsSummaryDepartmentOption],
+    description: "Departments the caller may filter the summary by.",
+  })
+  departments!: ReportsSummaryDepartmentOption[];
+  @ApiProperty({ format: "date-time" }) asOf!: string;
+}

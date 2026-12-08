@@ -610,4 +610,183 @@ describe("report API", () => {
         .completedTasksInPeriod,
     ).toBe(1);
   });
+  it("summarizes only the reports each caller may read", async () => {
+    const outsiderDepartmentId = (
+      await prisma.user.findUniqueOrThrow({
+        where: { id: outsider.id },
+        select: { departmentId: true },
+      })
+    ).departmentId!;
+    // Mid-2025, away from every other test's dates. Submitted on time (same
+    // EAT day), late (a day after the period), and a draft created in range.
+    const seed = (
+      authorId: string,
+      dept: string,
+      day: string,
+      submittedAt: string | null,
+      status: "DRAFT" | "SUBMITTED" | "REVIEWED",
+    ) =>
+      prisma.report.create({
+        data: {
+          authorId,
+          departmentId: dept,
+          type: "DAILY",
+          title: `Summary ${day}`,
+          periodStart: new Date(`${day}T00:00:00.000Z`),
+          periodEnd: new Date(`${day}T00:00:00.000Z`),
+          status,
+          submittedAt: submittedAt ? new Date(submittedAt) : null,
+          // Drafts are dated by creation; give them a mid-2025 one too.
+          createdAt: new Date(`${day}T06:00:00.000Z`),
+          ...(status === "REVIEWED"
+            ? {
+                reviewedAt: new Date("2025-06-04T09:00:00.000Z"),
+                reviewerId: manager.id,
+              }
+            : {}),
+        },
+      });
+    await seed(
+      member.id,
+      departmentId,
+      "2025-06-02",
+      "2025-06-02T08:00:00.000Z",
+      "REVIEWED",
+    );
+    await seed(
+      member.id,
+      departmentId,
+      "2025-06-03",
+      "2025-06-05T08:00:00.000Z",
+      "SUBMITTED",
+    );
+    await seed(member.id, departmentId, "2025-06-04", null, "DRAFT");
+    await seed(
+      outsider.id,
+      outsiderDepartmentId,
+      "2025-06-02",
+      "2025-06-02T08:00:00.000Z",
+      "SUBMITTED",
+    );
+
+    const path = "/api/v1/reports/summary?from=2025-06-01&to=2025-06-07";
+    type Summary = {
+      submitted: { current: number };
+      onTimeRate: { current: number | null };
+      pipeline: Record<string, number>;
+      byDepartment: {
+        departmentId: string;
+        name: string;
+        onTimeRate: number;
+      }[];
+      departments: { id: string }[];
+      buckets: unknown[];
+    };
+
+    const superAdmin = body<Summary>(await as(admin, "get", path));
+    expect(superAdmin.submitted.current).toBe(3);
+    expect(superAdmin.buckets).toHaveLength(7);
+    expect(superAdmin.departments.map((d) => d.id)).toEqual(
+      expect.arrayContaining([departmentId, outsiderDepartmentId]),
+    );
+
+    const managed = await as(manager, "get", path);
+    expect(managed.status).toBe(200);
+    const scoped = body<Summary>(managed);
+    expect(scoped.submitted.current).toBe(2);
+    expect(scoped.onTimeRate.current).toBe(50);
+    expect(scoped.pipeline).toEqual({
+      draft: 1,
+      awaitingReview: 1,
+      approved: 1,
+      returned: 0,
+    });
+    expect(scoped.byDepartment).toEqual([
+      expect.objectContaining({
+        departmentId,
+        name: "Production",
+        onTimeRate: 50,
+      }),
+    ]);
+    expect(scoped.departments.map((d) => d.id)).toEqual([departmentId]);
+
+    // Asking for another department never widens the caller's scope.
+    const widened = body<Summary>(
+      await as(manager, "get", `${path}&departmentId=${outsiderDepartmentId}`),
+    );
+    expect(widened.submitted.current).toBe(0);
+
+    const own = body<Summary>(await as(outsider, "get", path));
+    expect(own.submitted.current).toBe(1);
+    expect(own.departments.map((d) => d.id)).toEqual([outsiderDepartmentId]);
+    expect(own.byDepartment.map((d) => d.departmentId)).toEqual([
+      outsiderDepartmentId,
+    ]);
+
+    // The report list takes the same activity range, before pagination.
+    type Listed = { total: number; items: { title: string; status: string }[] };
+    const range = "from=2025-06-01&to=2025-06-07";
+    const all = body<Listed>(
+      await as(manager, "get", `/api/v1/reports?${range}&pageSize=1`),
+    );
+    expect(all.total).toBe(3);
+    expect(all.items).toHaveLength(1);
+    const awaitingOrApproved = body<Listed>(
+      await as(
+        manager,
+        "get",
+        `/api/v1/reports?${range}&statuses=SUBMITTED,UNDER_REVIEW,REVIEWED`,
+      ),
+    );
+    expect(awaitingOrApproved.items.map((item) => item.status).sort()).toEqual([
+      "REVIEWED",
+      "SUBMITTED",
+    ]);
+    const oneDay = body<Listed>(
+      await as(manager, "get", "/api/v1/reports?from=2025-06-05&to=2025-06-05"),
+    );
+    expect(oneDay.items.map((item) => item.title)).toEqual([
+      "Summary 2025-06-03",
+    ]);
+    const searched = body<Listed>(
+      await as(
+        manager,
+        "get",
+        `/api/v1/reports?${range}&q=summary%202025-06-04`,
+      ),
+    );
+    expect(searched.items.map((item) => item.status)).toEqual(["DRAFT"]);
+    const otherDepartment = body<Listed>(
+      await as(
+        manager,
+        "get",
+        `/api/v1/reports?${range}&departmentId=${outsiderDepartmentId}`,
+      ),
+    );
+    expect(otherDepartment.total).toBe(0);
+    const ownOnly = body<Listed>(
+      await as(outsider, "get", `/api/v1/reports?${range}`),
+    );
+    expect(ownOnly.total).toBe(1);
+    const halfRange = await as(
+      manager,
+      "get",
+      "/api/v1/reports?from=2025-06-01",
+    );
+    expect(halfRange.status).toBe(400);
+    const badStatus = await as(
+      manager,
+      "get",
+      `/api/v1/reports?${range}&statuses=NOPE`,
+    );
+    expect(badStatus.status).toBe(400);
+
+    const inverted = await as(
+      manager,
+      "get",
+      "/api/v1/reports/summary?from=2025-06-07&to=2025-06-01",
+    );
+    expect(inverted.status).toBe(400);
+    expect(body<{ code: string }>(inverted).code).toBe("REPORT_INVALID_RANGE");
+  });
 });

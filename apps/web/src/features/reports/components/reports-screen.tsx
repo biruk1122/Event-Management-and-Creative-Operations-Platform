@@ -13,7 +13,10 @@ import { ReportsManager } from "./reports-manager";
 
 export function ReportsScreen({
   readOnly = false,
+  embedded = false,
 }: {
+  /** Inside another workspace's tab: the tab, not this, is the page. */
+  embedded?: boolean;
   /** Embedded where the viewer only oversees the reports (EVE-229): no
    * create or submit controls. Reviewing a report sent to the viewer stays. */
   readOnly?: boolean;
@@ -58,5 +61,12 @@ export function ReportsScreen({
   if (!allowed) return <p role="alert">You do not have access to reports.</p>;
 
   const key = reportKeys(access.data).all.join(":");
-  return <ReportsManager key={key} access={access.data} readOnly={readOnly} />;
+  return (
+    <ReportsManager
+      key={key}
+      access={access.data}
+      readOnly={readOnly}
+      embedded={embedded}
+    />
+  );
 }

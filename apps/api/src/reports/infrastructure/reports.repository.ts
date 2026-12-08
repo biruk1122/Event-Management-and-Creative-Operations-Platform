@@ -85,8 +85,14 @@ export interface ListReportsInput {
   workspaceId?: string;
   /** Only reports addressed to this person (the review inbox). */
   reportToId?: string;
+  /** Any of these statuses; wins over `status`. */
+  statuses?: ReportStatus[];
+  /** Case-insensitive title search. */
+  search?: string;
   periodFrom?: Date;
   periodTo?: Date;
+  /** Activity date in [from, to): see `activityWhere`. */
+  activity?: { from: Date; to: Date };
   page: number;
   pageSize: number;
 }
@@ -149,6 +155,20 @@ function visibilityWhere(
     or.push({ departmentId: { in: visibility.overseenDepartmentIds } });
   if (visibility.selfUserId) or.push({ authorId: visibility.selfUserId });
   return { OR: or };
+}
+
+/**
+ * A report's activity date is its latest submission, or its creation for a
+ * draft that was never submitted (a draft has no submission time). The
+ * Reports page's date range and summary both use it.
+ */
+function activityWhere(from: Date, to: Date): Prisma.ReportWhereInput {
+  return {
+    OR: [
+      { submittedAt: { gte: from, lt: to } },
+      { submittedAt: null, createdAt: { gte: from, lt: to } },
+    ],
+  };
 }
 
 @Injectable()
@@ -257,27 +277,86 @@ export class ReportsRepository {
     };
   }
 
+  /**
+   * Rows behind the Reports page summary, limited to what the caller may
+   * read: reports whose activity date (latest submission, or creation for a
+   * never-submitted draft) is in [from, to).
+   */
+  async summaryRows(input: {
+    visibility: ReportVisibility;
+    departmentId?: string;
+    from: Date;
+    to: Date;
+  }) {
+    return this.db.report.findMany({
+      where: {
+        AND: [
+          visibilityWhere(input.visibility),
+          ...(input.departmentId ? [{ departmentId: input.departmentId }] : []),
+          activityWhere(input.from, input.to),
+        ],
+      },
+      select: {
+        submittedAt: true,
+        createdAt: true,
+        periodEnd: true,
+        reviewedAt: true,
+        status: true,
+        type: true,
+        departmentId: true,
+      },
+    });
+  }
+
+  /** Department names for the summary: every department, or the given ids. */
+  async departmentNames(
+    ids: readonly string[] | "all",
+  ): Promise<{ id: string; name: string }[]> {
+    if (ids !== "all" && ids.length === 0) return [];
+    return this.db.department.findMany({
+      where: ids === "all" ? {} : { id: { in: [...ids] } },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    });
+  }
+
   async list(
     input: ListReportsInput,
   ): Promise<{ items: ReportRecord[]; total: number }> {
     const where: Prisma.ReportWhereInput = {
-      ...visibilityWhere(input.visibility),
-      ...(input.type ? { type: input.type } : {}),
-      ...(input.status ? { status: input.status } : {}),
-      ...(input.authorId ? { authorId: input.authorId } : {}),
-      ...(input.departmentId ? { departmentId: input.departmentId } : {}),
-      ...(input.workspaceId
-        ? { workspaces: { some: { workspaceId: input.workspaceId } } }
-        : {}),
-      ...(input.reportToId ? { reportToId: input.reportToId } : {}),
-      ...(input.periodFrom || input.periodTo
-        ? {
-            periodStart: {
-              ...(input.periodFrom ? { gte: input.periodFrom } : {}),
-              ...(input.periodTo ? { lte: input.periodTo } : {}),
-            },
-          }
-        : {}),
+      AND: [
+        visibilityWhere(input.visibility),
+        {
+          ...(input.type ? { type: input.type } : {}),
+          ...(input.statuses?.length
+            ? { status: { in: input.statuses } }
+            : input.status
+              ? { status: input.status }
+              : {}),
+          ...(input.authorId ? { authorId: input.authorId } : {}),
+          ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+          ...(input.workspaceId
+            ? { workspaces: { some: { workspaceId: input.workspaceId } } }
+            : {}),
+          ...(input.reportToId ? { reportToId: input.reportToId } : {}),
+          ...(input.search
+            ? {
+                title: { contains: input.search, mode: "insensitive" as const },
+              }
+            : {}),
+          ...(input.periodFrom || input.periodTo
+            ? {
+                periodStart: {
+                  ...(input.periodFrom ? { gte: input.periodFrom } : {}),
+                  ...(input.periodTo ? { lte: input.periodTo } : {}),
+                },
+              }
+            : {}),
+        },
+        ...(input.activity
+          ? [activityWhere(input.activity.from, input.activity.to)]
+          : []),
+      ],
     };
     const [items, total] = await this.db.$transaction([
       this.db.report.findMany({

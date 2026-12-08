@@ -10120,6 +10120,252 @@
         ],
         "type": "object"
       },
+      "ReportsSummaryBucket": {
+        "properties": {
+          "avgReviewHours": {
+            "nullable": true,
+            "type": "number"
+          },
+          "awaitingReview": {
+            "type": "number"
+          },
+          "end": {
+            "description": "Exclusive.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "onTime": {
+            "type": "number"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "submitted": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "submitted",
+          "onTime",
+          "avgReviewHours",
+          "awaitingReview"
+        ],
+        "type": "object"
+      },
+      "ReportsSummaryComparison": {
+        "properties": {
+          "current": {
+            "nullable": true,
+            "type": "number"
+          },
+          "previous": {
+            "description": "The same measure for the equally long range just before.",
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": ["current", "previous"],
+        "type": "object"
+      },
+      "ReportsSummaryDepartment": {
+        "properties": {
+          "departmentId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "onTime": {
+            "type": "number"
+          },
+          "onTimeRate": {
+            "description": "Whole percent, 0-100.",
+            "type": "number"
+          },
+          "submitted": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "departmentId",
+          "name",
+          "submitted",
+          "onTime",
+          "onTimeRate"
+        ],
+        "type": "object"
+      },
+      "ReportsSummaryDepartmentOption": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "type": "object"
+      },
+      "ReportsSummaryPipeline": {
+        "properties": {
+          "approved": {
+            "description": "Reviewed (accepted).",
+            "type": "number"
+          },
+          "awaitingReview": {
+            "description": "Submitted or under review.",
+            "type": "number"
+          },
+          "draft": {
+            "type": "number"
+          },
+          "returned": {
+            "description": "Changes requested.",
+            "type": "number"
+          }
+        },
+        "required": ["draft", "awaitingReview", "approved", "returned"],
+        "type": "object"
+      },
+      "ReportsSummaryResponse": {
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "avgApprovalHours": {
+            "description": "Mean hours from submission to approval, approved reports.",
+            "nullable": true,
+            "type": "number"
+          },
+          "avgReviewHours": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReportsSummaryComparison"
+              }
+            ],
+            "description": "Mean hours from submission to the review decision."
+          },
+          "awaitingReview": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReportsSummaryComparison"
+              }
+            ],
+            "description": "Reports submitted in the range (EAT) that still await review."
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/ReportsSummaryBucket"
+            },
+            "type": "array"
+          },
+          "byDepartment": {
+            "items": {
+              "$ref": "#/components/schemas/ReportsSummaryDepartment"
+            },
+            "type": "array"
+          },
+          "byType": {
+            "items": {
+              "$ref": "#/components/schemas/ReportsSummaryTypeCount"
+            },
+            "type": "array"
+          },
+          "departments": {
+            "description": "Departments the caller may filter the summary by.",
+            "items": {
+              "$ref": "#/components/schemas/ReportsSummaryDepartmentOption"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "Inclusive EAT date.",
+            "format": "date",
+            "type": "string"
+          },
+          "onTimeRate": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReportsSummaryComparison"
+              }
+            ],
+            "description": "Whole percent of reports submitted before the end of their period's last EAT day."
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/ReportsSummaryPipeline"
+          },
+          "previousFrom": {
+            "format": "date",
+            "type": "string"
+          },
+          "previousTo": {
+            "format": "date",
+            "type": "string"
+          },
+          "submitted": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReportsSummaryComparison"
+              }
+            ],
+            "description": "Reports submitted in the range (EAT)."
+          },
+          "to": {
+            "description": "Inclusive EAT date.",
+            "format": "date",
+            "type": "string"
+          },
+          "unit": {
+            "enum": ["HOUR2", "DAY", "WEEK", "MONTH"],
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "previousFrom",
+          "previousTo",
+          "unit",
+          "buckets",
+          "submitted",
+          "onTimeRate",
+          "avgReviewHours",
+          "awaitingReview",
+          "byType",
+          "byDepartment",
+          "pipeline",
+          "avgApprovalHours",
+          "departments",
+          "asOf"
+        ],
+        "type": "object"
+      },
+      "ReportsSummaryTypeCount": {
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "type": {
+            "enum": [
+              "DAILY",
+              "WEEKLY",
+              "MONTHLY",
+              "POST_EVENT",
+              "CAMPAIGN_COMPLETION"
+            ],
+            "type": "string"
+          }
+        },
+        "required": ["type", "count"],
+        "type": "object"
+      },
       "RescheduleEventShiftDto": {
         "properties": {
           "plannedEndAt": {
@@ -37068,6 +37314,55 @@
             }
           },
           {
+            "description": "Any of these statuses, comma-separated (e.g. SUBMITTED,UNDER_REVIEW). Takes precedence over status.",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "DRAFT",
+                  "SUBMITTED",
+                  "UNDER_REVIEW",
+                  "REVIEWED",
+                  "CHANGES_REQUESTED"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Case-insensitive search in report titles.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "description": "First EAT day of the activity range, inclusive: a report's latest submission, or its creation for a never-submitted draft. Requires to; at most 366 days.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last EAT day of the activity range, inclusive. Requires from.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "authorId",
             "required": false,
@@ -37323,6 +37618,91 @@
           }
         ],
         "summary": "List who the caller may submit a report to",
+        "tags": ["Reports"]
+      }
+    },
+    "/api/v1/reports/summary": {
+      "get": {
+        "operationId": "Reports_summary_v1",
+        "parameters": [
+          {
+            "description": "First EAT calendar day of the range, inclusive.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last EAT calendar day of the range, inclusive; at most 366 days after from.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "departmentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportsSummaryResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access_token": []
+          }
+        ],
+        "summary": "Reporting summary (volume, timeliness, review progress) over the reports visible to the caller",
         "tags": ["Reports"]
       }
     },

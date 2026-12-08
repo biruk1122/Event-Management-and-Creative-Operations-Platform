@@ -3540,6 +3540,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/reports/summary": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Reporting summary (volume, timeliness, review progress) over the reports visible to the caller */
+    get: operations["Reports_summary_v1"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/reports/{id}": {
     parameters: {
       query?: never;
@@ -9408,6 +9425,89 @@ export interface components {
         | "REVIEWED"
         | "CHANGES_REQUESTED";
       title: string;
+      /** @enum {string} */
+      type:
+        "DAILY" | "WEEKLY" | "MONTHLY" | "POST_EVENT" | "CAMPAIGN_COMPLETION";
+    };
+    ReportsSummaryBucket: {
+      avgReviewHours: number | null;
+      awaitingReview: number;
+      /**
+       * Format: date-time
+       * @description Exclusive.
+       */
+      end: string;
+      onTime: number;
+      /** Format: date-time */
+      start: string;
+      submitted: number;
+    };
+    ReportsSummaryComparison: {
+      current: number | null;
+      /** @description The same measure for the equally long range just before. */
+      previous: number | null;
+    };
+    ReportsSummaryDepartment: {
+      /** Format: uuid */
+      departmentId: string;
+      name: string;
+      onTime: number;
+      /** @description Whole percent, 0-100. */
+      onTimeRate: number;
+      submitted: number;
+    };
+    ReportsSummaryDepartmentOption: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+    };
+    ReportsSummaryPipeline: {
+      /** @description Reviewed (accepted). */
+      approved: number;
+      /** @description Submitted or under review. */
+      awaitingReview: number;
+      draft: number;
+      /** @description Changes requested. */
+      returned: number;
+    };
+    ReportsSummaryResponse: {
+      /** Format: date-time */
+      asOf: string;
+      /** @description Mean hours from submission to approval, approved reports. */
+      avgApprovalHours: number | null;
+      /** @description Mean hours from submission to the review decision. */
+      avgReviewHours: components["schemas"]["ReportsSummaryComparison"];
+      /** @description Reports submitted in the range (EAT) that still await review. */
+      awaitingReview: components["schemas"]["ReportsSummaryComparison"];
+      buckets: components["schemas"]["ReportsSummaryBucket"][];
+      byDepartment: components["schemas"]["ReportsSummaryDepartment"][];
+      byType: components["schemas"]["ReportsSummaryTypeCount"][];
+      /** @description Departments the caller may filter the summary by. */
+      departments: components["schemas"]["ReportsSummaryDepartmentOption"][];
+      /**
+       * Format: date
+       * @description Inclusive EAT date.
+       */
+      from: string;
+      /** @description Whole percent of reports submitted before the end of their period's last EAT day. */
+      onTimeRate: components["schemas"]["ReportsSummaryComparison"];
+      pipeline: components["schemas"]["ReportsSummaryPipeline"];
+      /** Format: date */
+      previousFrom: string;
+      /** Format: date */
+      previousTo: string;
+      /** @description Reports submitted in the range (EAT). */
+      submitted: components["schemas"]["ReportsSummaryComparison"];
+      /**
+       * Format: date
+       * @description Inclusive EAT date.
+       */
+      to: string;
+      /** @enum {string} */
+      unit: "HOUR2" | "DAY" | "WEEK" | "MONTH";
+    };
+    ReportsSummaryTypeCount: {
+      count: number;
       /** @enum {string} */
       type:
         "DAILY" | "WEEKLY" | "MONTHLY" | "POST_EVENT" | "CAMPAIGN_COMPLETION";
@@ -25781,6 +25881,20 @@ export interface operations {
           | "UNDER_REVIEW"
           | "REVIEWED"
           | "CHANGES_REQUESTED";
+        /** @description Any of these statuses, comma-separated (e.g. SUBMITTED,UNDER_REVIEW). Takes precedence over status. */
+        statuses?: (
+          | "DRAFT"
+          | "SUBMITTED"
+          | "UNDER_REVIEW"
+          | "REVIEWED"
+          | "CHANGES_REQUESTED"
+        )[];
+        /** @description Case-insensitive search in report titles. */
+        q?: string;
+        /** @description First EAT day of the activity range, inclusive: a report's latest submission, or its creation for a never-submitted draft. Requires to; at most 366 days. */
+        from?: string;
+        /** @description Last EAT day of the activity range, inclusive. Requires from. */
+        to?: string;
         authorId?: string;
         departmentId?: string;
         workspaceId?: string;
@@ -25903,6 +26017,55 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ReportEligibleRecipientsResponse"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  Reports_summary_v1: {
+    parameters: {
+      query: {
+        /** @description First EAT calendar day of the range, inclusive. */
+        from: string;
+        /** @description Last EAT calendar day of the range, inclusive; at most 366 days after from. */
+        to: string;
+        departmentId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReportsSummaryResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
         };
       };
       401: {
