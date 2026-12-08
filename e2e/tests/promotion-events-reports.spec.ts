@@ -39,6 +39,7 @@ async function api(key: string): Promise<{
 async function promotedEvent(): Promise<{
   eventName: string;
   campaignName: string;
+  campaignWorkspaceId: string;
   startAt: string;
 }> {
   const suffix = randomUUID().slice(0, 8);
@@ -69,8 +70,11 @@ async function promotedEvent(): Promise<{
     },
   );
   expect(campaign.status()).toBe(201);
+  const campaignWorkspaceId = (
+    (await campaign.json()) as { workspaceId: string }
+  ).workspaceId;
   await manager.context.dispose();
-  return { eventName, campaignName, startAt };
+  return { eventName, campaignName, campaignWorkspaceId, startAt };
 }
 
 /** The author chooses who receives the report; nothing is pre-selected. This
@@ -183,31 +187,40 @@ test("a campaign completion report goes to the Marketing Manager for review", as
     .slice(0, 10);
   const title = `Completion ${randomUUID().slice(0, 8)}`;
 
+  // New reports are Daily, Weekly or Monthly only, so the completion draft
+  // comes from the API, which still accepts that type.
+  const manager = await api("promotionManager");
+  const created = await manager.context.post(`${apiBaseUrl}/api/v1/reports`, {
+    headers: { "x-csrf-token": manager.csrf },
+    data: {
+      type: "CAMPAIGN_COMPLETION",
+      title,
+      periodStart: start,
+      periodEnd: start,
+      workspaceIds: [promoted.campaignWorkspaceId],
+      majorAchievements: "Sold out the launch night.",
+      challenges: "Late poster delivery.",
+      lessonsLearned: "Book radio slots earlier.",
+      recommendations: "Repeat the street team.",
+    },
+  });
+  expect(created.status()).toBe(201);
+  await manager.context.dispose();
+
   const page = await pageAs(browser, "promotionManager");
   await page.goto("/promotion?tab=reports");
   await page.getByRole("button", { name: "New report" }).click();
   const form = page.getByRole("form", { name: "Report draft" });
-  await form.getByLabel("Title").fill(title);
-  await form.getByLabel("Report type").selectOption("CAMPAIGN_COMPLETION");
-  await expect(
-    form.getByRole("option", { name: promoted.campaignName }),
-  ).toBeAttached();
-  await form
-    .getByLabel("Campaign")
-    .selectOption({ label: promoted.campaignName });
-  await form.getByLabel("Period start (EAT)").fill(start);
-  await form.getByLabel("Period end (EAT)").fill(start);
-  await form
-    .getByLabel("Results and achievements")
-    .fill("Sold out the launch night.");
-  await form.getByLabel("What got in the way").fill("Late poster delivery.");
-  await form.getByLabel("Lessons learned").fill("Book radio slots earlier.");
-  await form
-    .getByLabel("Recommendations for next time")
-    .fill("Repeat the street team.");
-  await expectNoWcag22AaViolations(page, "completion report draft");
-  await form.getByRole("button", { name: "Save draft" }).click();
+  const types = form.getByRole("group", { name: "Report type" });
+  await expect(types.getByRole("radio")).toHaveCount(3);
+  for (const label of ["Daily", "Weekly", "Monthly"])
+    await expect(
+      types.getByRole("radio", { name: new RegExp(`^${label}`) }),
+    ).toBeVisible();
+  await form.getByRole("button", { name: "Close" }).click();
   await expect(form).toBeHidden();
+
+  await page.getByRole("button", { name: title }).first().click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   // The Marketing Manager (who oversees Promotion) is the Department Manager
   // option; the author must pick it, nothing is chosen for them.

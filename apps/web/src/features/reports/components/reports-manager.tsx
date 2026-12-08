@@ -395,11 +395,6 @@ export function ReportsManager({
       authorNames={authorNames}
       departmentNames={departmentNames}
       workspaces={workspacesQuery.data?.choices ?? []}
-      workspaceWarning={
-        workspacesQuery.data?.partial
-          ? "Only some authorized workspaces could be listed. Existing links are preserved."
-          : null
-      }
       canCreate={abilities.canCreate}
       canReview={reviewAllowed}
       isSuperAdmin={access.role === "SUPER_ADMIN"}

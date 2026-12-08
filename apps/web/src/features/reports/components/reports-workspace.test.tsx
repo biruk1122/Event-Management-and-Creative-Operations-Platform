@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -124,19 +124,30 @@ describe("ReportsWorkspace", () => {
     const save = vi.fn().mockResolvedValue(false);
     render(<ReportsWorkspace {...base} canCreate onSaveDraft={save} />);
     await user.click(screen.getByRole("button", { name: "New report" }));
-    await user.type(screen.getByLabelText("Title"), "Keep my draft");
-    await user.type(screen.getByLabelText("Period start (EAT)"), "2024-02-01");
-    await user.type(screen.getByLabelText("Period end (EAT)"), "2024-02-01");
+    const dialog = screen.getByRole("dialog", { name: "New report draft" });
+    await user.type(within(dialog).getByLabelText("Title"), "Keep my draft");
+    await user.type(within(dialog).getByLabelText("Description"), "Summary");
     await user.type(
-      screen.getByLabelText("Problems encountered"),
+      within(dialog).getByLabelText("Problems encountered"),
       "Unsaved narrative",
     );
-    await user.click(screen.getByRole("button", { name: "Save draft" }));
-    expect(screen.getByLabelText("Title")).toHaveValue("Keep my draft");
-    expect(screen.getByLabelText("Problems encountered")).toHaveValue(
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save draft" }),
+    );
+    expect(save).toHaveBeenCalled();
+    expect(within(dialog).getByLabelText("Title")).toHaveValue("Keep my draft");
+    expect(within(dialog).getByLabelText("Problems encountered")).toHaveValue(
       "Unsaved narrative",
     );
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    // Escape asks before unsaved work is thrown away.
+    await user.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep editing" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New report" })).toHaveFocus();
   });
   it("shows honest loading, denied, unavailable, and retry states", async () => {
@@ -468,7 +479,7 @@ describe("ReportsWorkspace", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("presents all SRS sections and saves a draft with selected workspaces", async () => {
+  it("presents all SRS sections and saves a draft without workspace links", async () => {
     const user = userEvent.setup();
     const onSaveDraft = vi.fn();
     render(
@@ -482,15 +493,23 @@ describe("ReportsWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "New report" }));
     expect(screen.getByLabelText("Title")).toHaveFocus();
     await user.type(screen.getByLabelText("Title"), "February report");
-    await user.selectOptions(screen.getByLabelText("Report type"), "MONTHLY");
+    await user.type(screen.getByLabelText("Description"), "February summary");
+    expect(
+      screen.getByRole("dialog", { name: "New report draft" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: /^Monthly/ }));
     expect(screen.getByLabelText("Department performance")).toBeVisible();
     expect(screen.getByLabelText("Employee performance")).toBeVisible();
     expect(screen.getByLabelText("Major achievements")).toBeVisible();
     expect(screen.getByLabelText("Challenges")).toBeVisible();
     expect(screen.queryByLabelText("Next day's plan")).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText("Period start (EAT)"), "2024-02-01");
-    await user.type(screen.getByLabelText("Period end (EAT)"), "2024-02-29");
-    await user.click(screen.getByLabelText("Production workspace"));
+    fireEvent.change(screen.getByLabelText("Month (EAT)"), {
+      target: { value: "2024-02" },
+    });
+    // The table can still filter by workspace; the form links none.
+    expect(
+      screen.queryByLabelText("Production workspace"),
+    ).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("Major achievements"), "Launch");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     expect(onSaveDraft).toHaveBeenCalledWith(
@@ -498,8 +517,9 @@ describe("ReportsWorkspace", () => {
         type: "MONTHLY",
         periodStart: "2024-02-01",
         periodEnd: "2024-02-29",
+        description: "February summary",
         majorAchievements: "Launch",
-        workspaceIds: ["workspace-1"],
+        workspaceIds: [],
       }),
       undefined,
       [],

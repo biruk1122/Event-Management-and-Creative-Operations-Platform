@@ -260,14 +260,21 @@ describe("ReportsManager", () => {
     await screen.findByText("1 report");
     await user.click(screen.getByRole("button", { name: "New report" }));
     await user.type(screen.getByLabelText("Title"), "Daily work");
-    await user.type(screen.getByLabelText("Period start (EAT)"), "2024-02-29");
-    await user.type(screen.getByLabelText("Period end (EAT)"), "2024-02-29");
+    await user.type(screen.getByLabelText("Description"), "Today");
+    fireEvent.change(screen.getByLabelText("Period start (EAT)"), {
+      target: { value: "2024-02-29" },
+    });
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         "/api/v1/reports",
         expect.objectContaining({
-          body: expect.objectContaining({ title: "Daily work", type: "DAILY" }),
+          body: expect.objectContaining({
+            title: "Daily work",
+            type: "DAILY",
+            periodStart: "2024-02-29",
+            periodEnd: "2024-02-29",
+          }),
         }),
       ),
     );
@@ -319,16 +326,13 @@ describe("ReportsManager", () => {
       await screen.findByText("1 report");
       await user.click(screen.getByRole("button", { name: "New report" }));
       await user.type(screen.getByLabelText("Title"), "Daily work");
-      await user.type(
-        screen.getByLabelText("Period start (EAT)"),
-        "2024-02-29",
-      );
-      await user.type(screen.getByLabelText("Period end (EAT)"), "2024-02-29");
+      await user.type(screen.getByLabelText("Description"), "Today");
+      await user.type(screen.getByLabelText("Description"), "Today");
+      fireEvent.change(screen.getByLabelText("Period start (EAT)"), {
+        target: { value: "2024-02-29" },
+      });
       const file = new File(["notes"], "notes.txt", { type: "text/plain" });
-      const input = screen
-        .getByText("Attachments")
-        .closest("fieldset")!
-        .querySelector<HTMLInputElement>('input[type="file"]')!;
+      const input = screen.getByLabelText<HTMLInputElement>("Add attachments");
       await user.upload(input, file);
       await user.click(screen.getByRole("button", { name: "Save draft" }));
       await waitFor(() =>

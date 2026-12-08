@@ -222,9 +222,16 @@ test.describe("Reporting — end to end", () => {
           `${item.label} report draft`,
         );
         await form.getByLabel("Title").fill(title);
-        await form.getByLabel("Report type").selectOption(item.type);
-        await form.getByLabel("Period start (EAT)").fill(item.start);
-        await form.getByLabel("Period end (EAT)").fill(item.end);
+        await form
+          .getByLabel("Description")
+          .fill(`E2E ${item.label.toLowerCase()} summary`);
+        await form
+          .getByRole("radio", { name: new RegExp(`^${item.label}`) })
+          .check();
+        // The end of a daily, weekly or monthly period follows its start.
+        if (item.type === "MONTHLY")
+          await form.getByLabel("Month (EAT)").fill(item.start.slice(0, 7));
+        else await form.getByLabel("Period start (EAT)").fill(item.start);
         for (const [label, value] of Object.entries(item.sections)) {
           await form.getByLabel(label).fill(value);
         }
@@ -647,9 +654,8 @@ test.describe("Reporting — end to end", () => {
         workspaceFilter.locator(`option[value="${workspaceId}"]`),
       ).toHaveCount(1);
       const workspaceLabel = `EVENT workspace ${workspaceId.slice(0, 8)}`;
-      // The filter and draft use the same ordered workspace choices. Resolve
-      // the full ID through the filter values rather than assuming short labels
-      // are unique or selecting the first matching checkbox.
+      // Resolve the full ID through the filter values rather than assuming
+      // short labels are unique.
       const matchingIds = await workspaceFilter
         .locator("option")
         .evaluateAll(
@@ -659,23 +665,34 @@ test.describe("Reporting — end to end", () => {
               .map((option) => (option as HTMLOptionElement).value),
           workspaceLabel,
         );
-      const workspaceIndex = matchingIds.indexOf(workspaceId);
-      expect(workspaceIndex).toBeGreaterThanOrEqual(0);
+      expect(matchingIds).toContain(workspaceId);
+      // The draft form no longer links workspaces; links made through the
+      // API are still stored, listed and filtered.
       await page.getByRole("button", { name: "New report" }).click();
       const form = page.getByRole("form", { name: "Report draft" });
-      const title = `E2E linked report ${randomUUID().slice(0, 8)}`;
-      await form.getByLabel("Title").fill(title);
-      await form.getByLabel("Period start (EAT)").fill("2022-11-01");
-      await form.getByLabel("Period end (EAT)").fill("2022-11-01");
-      await form.getByLabel("Problems encountered").fill("Linked fixture");
-      await form.getByLabel("Next day's plan").fill("Check relation");
-      await form
-        .getByLabel(workspaceLabel, { exact: true })
-        .nth(workspaceIndex)
-        .check();
-      await form.getByRole("button", { name: "Save draft" }).click();
+      await expect(
+        form.getByRole("heading", { name: "Related workspaces" }),
+      ).toHaveCount(0);
+      await expect(
+        form.getByLabel(workspaceLabel, { exact: true }),
+      ).toHaveCount(0);
+      await form.getByRole("button", { name: "Close" }).click();
       await expect(form).toBeHidden();
-      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      const title = `E2E linked report ${randomUUID().slice(0, 8)}`;
+      const createdLinked = await page.request.post(reportsUrl, {
+        headers: { "x-csrf-token": csrf },
+        data: {
+          title,
+          type: "DAILY",
+          description: "Linked fixture summary",
+          periodStart: "2022-11-01",
+          periodEnd: "2022-11-01",
+          problemsEncountered: "Linked fixture",
+          nextDayPlan: "Check relation",
+          workspaceIds: [workspaceId],
+        },
+      });
+      expect(createdLinked.status()).toBe(201);
       const linked = await reportByTitle(page, title, author.id);
       expect(linked.workspaceIds).toEqual([workspaceId]);
       const [relation] = await queryInSchema<{ workspace_id: string }>(

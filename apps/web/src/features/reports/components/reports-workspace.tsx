@@ -4,6 +4,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 
 import {
@@ -28,7 +34,12 @@ import {
   stageOf,
   todayInAppZone,
 } from "../lib/reports-dashboard";
-import { ReportDraftForm, type WorkspaceChoice } from "./report-draft-form";
+import {
+  ReportDraftForm,
+  type ReportDraftFormHandle,
+  type WorkspaceChoice,
+} from "./report-draft-form";
+import draftStyles from "./report-draft-form.module.css";
 import {
   Categories,
   cx,
@@ -71,7 +82,6 @@ export interface ReportsWorkspaceProps {
   detailState?: "loading" | "error" | "ready";
   filters?: ReportFilters;
   workspaces?: readonly WorkspaceChoice[];
-  workspaceWarning?: string | null | undefined;
   authorNames?: Readonly<Record<string, string>>;
   departmentNames?: Readonly<Record<string, string>>;
   canCreate?: boolean;
@@ -571,7 +581,6 @@ export function ReportsWorkspace({
   detailState = "ready",
   filters = EMPTY_FILTERS,
   workspaces = [],
-  workspaceWarning,
   authorNames = {},
   departmentNames = {},
   canCreate = false,
@@ -609,6 +618,14 @@ export function ReportsWorkspace({
   onExport,
 }: ReportsWorkspaceProps) {
   const [editing, setEditing] = useState<ReportDetail | "new" | null>(null);
+  // A save failure shows inside the modal; a notice from before it opened
+  // does not.
+  const [noticeAtOpen, setNoticeAtOpen] = useState(notice);
+  const draftRef = useRef<ReportDraftFormHandle>(null);
+  function openEditor(next: ReportDetail | "new") {
+    setNoticeAtOpen(notice);
+    setEditing(next);
+  }
   const [focusVersion, setFocusVersion] = useState(0);
   const [today] = useState(() => todayInAppZone());
   const newReportRef = useRef<HTMLButtonElement>(null);
@@ -786,7 +803,7 @@ export function ReportsWorkspace({
         busy={busy}
         canCreate={canCreate && Boolean(onSaveDraft)}
         creating={editing !== null}
-        onNew={() => setEditing("new")}
+        onNew={() => openEditor("new")}
         onRetry={onRetry}
         onFiltersChange={change}
         onClearFilters={() => onClearFilters?.()}
@@ -831,7 +848,7 @@ export function ReportsWorkspace({
             busy={busy}
             onClose={() => onSelect?.(null)}
             onEdit={
-              canCreate && onSaveDraft ? () => setEditing(detail) : undefined
+              canCreate && onSaveDraft ? () => openEditor(detail) : undefined
             }
             onSubmit={
               onSubmit
@@ -851,43 +868,62 @@ export function ReportsWorkspace({
         )
       ) : null}
 
-      {editing && onSaveDraft ? (
-        <section
-          aria-labelledby="draft-title"
-          className={`${styles.panel} p-4 sm:p-6`}
+      <Dialog
+        open={editing !== null && Boolean(onSaveDraft)}
+        onOpenChange={(open) => {
+          if (!open) draftRef.current?.requestClose();
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className={cx(draftStyles.root, draftStyles.dialog)}
+          // Unsaved work is never lost to a stray click or Escape: the form
+          // asks before it closes.
+          onEscapeKeyDown={(event) => {
+            event.preventDefault();
+            draftRef.current?.requestClose();
+          }}
+          onInteractOutside={(event) => {
+            event.preventDefault();
+            draftRef.current?.requestClose();
+          }}
+          // Focus goes back to New report, or to the saved draft's detail.
+          onCloseAutoFocus={(event) => event.preventDefault()}
         >
-          <h2 id="draft-title" className="mb-2 text-xl font-semibold">
-            {editing === "new" ? "New report draft" : "Edit report draft"}
-          </h2>
-          <p className="text-muted-foreground mb-5 text-sm">
-            Capture your work in your own words. Saving a draft does not submit
-            it for review.
-          </p>
-          <ReportDraftForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? null : editing}
-            workspaces={workspaces}
-            warning={workspaceWarning}
-            busy={busy}
-            canAttach={canAttach}
-            consolidation={
-              canConsolidate ? { reports: consolidatable } : undefined
-            }
-            onCancel={closeEditor}
-            onSave={(values, files) => {
-              void Promise.resolve(
-                onSaveDraft(
-                  values,
-                  editing === "new" ? undefined : editing.id,
-                  files,
-                ),
-              ).then((saved) => {
-                if (saved) closeEditor();
-              });
-            }}
-          />
-        </section>
-      ) : null}
+          {editing && onSaveDraft ? (
+            <ReportDraftForm
+              ref={draftRef}
+              key={editing === "new" ? "new" : editing.id}
+              initial={editing === "new" ? null : editing}
+              busy={busy}
+              canAttach={canAttach}
+              today={today}
+              titleAs={DialogTitle}
+              leadAs={DialogDescription}
+              error={
+                notice?.kind === "error" && notice !== noticeAtOpen
+                  ? notice.message
+                  : null
+              }
+              consolidation={
+                canConsolidate ? { reports: consolidatable } : undefined
+              }
+              onCancel={closeEditor}
+              onSave={(values, files) => {
+                void Promise.resolve(
+                  onSaveDraft(
+                    values,
+                    editing === "new" ? undefined : editing.id,
+                    files,
+                  ),
+                ).then((saved) => {
+                  if (saved) closeEditor();
+                });
+              }}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
