@@ -17,6 +17,7 @@ import type { RequestWithContext } from "../common/http/request-with-context.js"
 import { RequirePermissions } from "../common/security/permissions.decorator.js";
 import { PermissionsGuard } from "../common/security/permissions.guard.js";
 import {
+  AnalyticsOverviewDto,
   AnalyticsPeriodDto,
   CampaignAnalyticsDto,
   DepartmentAnalyticsDto,
@@ -25,6 +26,7 @@ import {
   PromotionAnalyticsDto,
 } from "./analytics.dto.js";
 import {
+  AnalyticsOverviewResponse,
   MonthlyAnalyticsResponse,
   ProgressAnalyticsPageResponse,
   PromotionAnalyticsResponse,
@@ -47,6 +49,22 @@ function userId(req: RequestWithContext) {
 @Controller("analytics")
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
+  // No single required key: the service picks the caller's scope from
+  // analytics.management.read, analytics.department_performance.read or
+  // task.read, and refuses anyone with none of them.
+  @Get("overview")
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary:
+      "Task KPIs and monthly activity (EAT), limited to the caller's organization, department or own tasks",
+  })
+  @ApiOkResponse({ type: AnalyticsOverviewResponse })
+  overview(
+    @Req() req: RequestWithContext,
+    @Query() query: AnalyticsOverviewDto,
+  ) {
+    return this.analytics.overview(userId(req), query);
+  }
   @Get("task-completion")
   @Header("Cache-Control", "no-store")
   @RequirePermissions("analytics.management.read")

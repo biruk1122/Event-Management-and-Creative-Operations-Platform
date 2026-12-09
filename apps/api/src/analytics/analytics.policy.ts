@@ -57,7 +57,9 @@ export function localDayStartUtc(ymd: string, zone: string): Date {
   return new Date(naive.getTime() - zoneOffsetMinutes(naive, zone) * 60_000);
 }
 
-export type AnalyticsPeriodInput = AnalyticsPeriodDto & { timeZone?: string };
+export type AnalyticsPeriodInput = Omit<AnalyticsPeriodDto, "timeZone"> & {
+  timeZone?: string;
+};
 
 export function analyticsPeriod(
   dto: AnalyticsPeriodInput,

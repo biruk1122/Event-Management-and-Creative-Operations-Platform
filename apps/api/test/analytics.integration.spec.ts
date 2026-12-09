@@ -69,7 +69,8 @@ describe("management analytics API (EVE-172 / EVE-173)", () => {
     manager: Principal,
     noDepartment: Principal,
     member: Principal,
-    management: Principal;
+    management: Principal,
+    coordinator: Principal;
   beforeAll(async () => {
     db = await createIsolatedDatabase();
     process.env.DATABASE_URL = db.url;
@@ -187,6 +188,7 @@ describe("management analytics API (EVE-172 / EVE-173)", () => {
       "Department Member",
       id(2),
     );
+    coordinator = await principal("coordinator@analytics.test", "Admin", id(3));
     await db.query(
       `INSERT INTO workspaces (id, kind) VALUES ($1, 'EVENT'), ($2, 'EVENT'), ($3, 'CAMPAIGN'), ($4, 'CAMPAIGN');`,
       [id(21), id(22), id(23), id(24)],
@@ -401,6 +403,154 @@ describe("management analytics API (EVE-172 / EVE-173)", () => {
         tasksCompleted: 0,
       },
     ]);
+  });
+  it("scopes the overview by the caller's role and reports Ethiopian calendar months", async () => {
+    const september = (response: request.Response) =>
+      (response.body as { months: Array<Record<string, unknown>> }).months;
+    for (const actor of [admin, coordinator]) {
+      const response = await get("overview", period, actor);
+      expect(response.status).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.body).toMatchObject({
+        scope: "organization",
+        departmentId: null,
+        timeZone: "Africa/Addis_Ababa",
+        freshness: "live-current-state",
+        // Task 46 was created 2026-08-31T23:59:59Z, which is September in EAT;
+        // task 45 (2026-10-01 UTC midnight) is October 1 03:00 EAT, excluded.
+        counts: { total: 4, completed: 2, pending: 2, overdue: 1, percent: 50 },
+      });
+      expect(september(response)).toEqual([
+        {
+          month: "2026-09",
+          tasksCreated: 5,
+          tasksCompleted: 2,
+          eventsCreated: 2,
+          projectsCreated: 0,
+          productionsCreated: 0,
+          campaignsCreated: 2,
+        },
+      ]);
+    }
+    const department = await get("overview", period, manager);
+    expect(department.status).toBe(200);
+    expect(department.body).toMatchObject({
+      scope: "department",
+      departmentId: id(1),
+      counts: { total: 2, completed: 1, pending: 1, overdue: 1, percent: 50 },
+    });
+    // Events and campaigns in the fixture have no department, so a manager
+    // sees none of them; projects have no owning department at all.
+    expect(september(department)).toEqual([
+      {
+        month: "2026-09",
+        tasksCreated: 3,
+        tasksCompleted: 1,
+        eventsCreated: 0,
+        projectsCreated: null,
+        productionsCreated: 0,
+        campaignsCreated: 0,
+      },
+    ]);
+    const self = await get("overview", period, member);
+    expect(self.status).toBe(200);
+    expect(self.body).toMatchObject({
+      scope: "self",
+      departmentId: null,
+      counts: { total: 1, completed: 1, pending: 0, overdue: 0, percent: 100 },
+    });
+    expect(september(self)).toEqual([
+      {
+        month: "2026-09",
+        tasksCreated: 1,
+        tasksCompleted: 1,
+        eventsCreated: null,
+        projectsCreated: null,
+        productionsCreated: null,
+        campaignsCreated: null,
+      },
+    ]);
+    // Department grants are dropped for a user without a department, so the
+    // overview refuses instead of falling back to any wider scope.
+    expect((await get("overview", period, noDepartment)).status).toBe(403);
+  });
+  it("narrows the overview to a department only within the caller's own reach", async () => {
+    const narrowed = await get("overview", { ...period, departmentId: id(2) });
+    expect(narrowed.status).toBe(200);
+    expect(narrowed.body).toMatchObject({
+      scope: "department",
+      departmentId: id(2),
+      // Tasks 44 and 46 (46 is September in EAT); 45 is October in EAT.
+      counts: { total: 2, completed: 1, pending: 1, overdue: 0, percent: 50 },
+      months: [
+        expect.objectContaining({
+          tasksCreated: 2,
+          tasksCompleted: 1,
+          projectsCreated: null,
+        }),
+      ],
+    });
+    const own = await get(
+      "overview",
+      { ...period, departmentId: id(1) },
+      manager,
+    );
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({
+      scope: "department",
+      departmentId: id(1),
+      counts: { total: 2, completed: 1 },
+    });
+    expect(
+      (await get("overview", { ...period, departmentId: id(2) }, manager))
+        .status,
+    ).toBe(403);
+    expect(
+      (await get("overview", { ...period, departmentId: id(2) }, member))
+        .status,
+    ).toBe(403);
+    expect(
+      (await get("overview", { ...period, departmentId: "not-a-uuid" })).status,
+    ).toBe(400);
+    expect(
+      (await get("overview", { ...period, employeeId: admin.id }, manager))
+        .status,
+    ).toBe(400);
+    expect((await request(http).get("/api/v1/analytics/overview")).status).toBe(
+      401,
+    );
+    for (const query of [
+      { from: "2026-09-02", toExclusive: "2026-10-01" },
+      { from: "2025-01-01", toExclusive: "2026-02-01" },
+      { from: "2026-10-01", toExclusive: "2026-09-01" },
+    ]) {
+      expect((await get("overview", query, manager)).status).toBe(400);
+    }
+    const year = await get(
+      "overview",
+      { from: "2026-01-01", toExclusive: "2027-01-01" },
+      member,
+    );
+    expect(year.status).toBe(200);
+    expect(
+      (year.body as { months: Array<{ month: string }> }).months.map(
+        (row) => row.month,
+      ),
+    ).toHaveLength(12);
+  });
+  it("applies Ethiopian day boundaries to department and employee tables on request", async () => {
+    const utc = await get("departments", { ...period, departmentId: id(2) });
+    const eat = await get("departments", {
+      ...period,
+      departmentId: id(2),
+      timeZone: "Africa/Addis_Ababa",
+    });
+    expect(body(utc).items[0]).toMatchObject({ total: 1, completed: 0 });
+    expect(body(eat).items[0]).toMatchObject({ total: 2, completed: 1 });
+    expect(
+      (await get("departments", { ...period, timeZone: "Europe/Paris" }))
+        .status,
+    ).toBe(400);
   });
   it("rejects anonymous users and unauthorized measures without role-name shortcuts", async () => {
     for (const route of [

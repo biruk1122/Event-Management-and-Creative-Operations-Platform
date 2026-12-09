@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service.js";
 import {
   creationCounts,
+  departmentScope,
   idPage,
   uuidSet,
   type ProgressCounts,
@@ -52,7 +53,13 @@ export class CampaignsAnalyticsQuery {
       FROM campaign_activities WHERE campaign_id = ${campaignId}::uuid AND id IN (${uuidSet(ids)}) AND status <> 'CANCELLED' AND archived_at IS NULL`);
     return row!;
   }
-  creation(period: ReadPeriod) {
-    return creationCounts(this.db, Prisma.sql`campaigns`, period);
+  /** Every row, or only one department's when `departmentId` is given. */
+  creation(period: ReadPeriod, departmentId?: string) {
+    return creationCounts(
+      this.db,
+      Prisma.sql`campaigns`,
+      period,
+      departmentId ? departmentScope(departmentId) : undefined,
+    );
   }
 }

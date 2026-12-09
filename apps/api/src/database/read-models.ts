@@ -51,16 +51,24 @@ export async function idPage<T extends Identity>(
   return result!;
 }
 
+/** `scope` narrows the rows (a fixed owning-module predicate, e.g. one
+ * department); omitted, every row counts. */
 export function creationCounts(
   db: DatabaseService,
   table: Prisma.Sql,
   period: ReadPeriod,
+  scope: Prisma.Sql = Prisma.sql`true`,
 ): Promise<MonthlyCount[]> {
   return db.readModel<MonthlyCount>(Prisma.sql`
     SELECT to_char(date_trunc('month', created_at AT TIME ZONE ${period.zone ?? "UTC"}), 'YYYY-MM') AS month,
       count(*)::int AS total FROM ${table}
-    WHERE created_at >= ${period.from} AND created_at < ${period.toExclusive}
+    WHERE created_at >= ${period.from} AND created_at < ${period.toExclusive} AND ${scope}
     GROUP BY 1 ORDER BY 1`);
+}
+
+/** A department's own rows, by the owning table's `department_id`. */
+export function departmentScope(departmentId: string): Prisma.Sql {
+  return Prisma.sql`department_id = ${departmentId}::uuid`;
 }
 
 export function uuidSet(ids: readonly string[]): Prisma.Sql {

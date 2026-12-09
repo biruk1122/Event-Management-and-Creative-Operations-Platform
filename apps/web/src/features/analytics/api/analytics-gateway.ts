@@ -1,21 +1,20 @@
 import { browserApi } from "@/lib/api/browser";
 import { isProblemDetails } from "@/lib/api/problem-details";
+import { listAllUsers } from "@/lib/api/user-directory";
+import type { Overview, WorkPage } from "../lib/analytics-presentation";
 import {
-  filterError,
-  isPaged,
-  type Measure,
-  type Responses,
-} from "../lib/analytics-presentation";
-import type { AnalyticsSelection } from "../lib/analytics-url";
+  ANALYTICS_TIME_ZONE,
+  apiPeriod,
+  type DeliveryView,
+  type MonthRange,
+} from "../lib/analytics-period";
 
 const MESSAGES: Record<string, string> = {
   VALIDATION_ERROR: "Check the analytics filters and try again.",
-  ANALYTICS_INVALID_RANGE: "Choose valid UTC dates within the permitted range.",
+  ANALYTICS_INVALID_RANGE: "Choose 1 to 12 whole months.",
   ANALYTICS_INVALID_PAGE:
-    "The page exceeds the paging limit. Narrow the subject filter.",
-  ANALYTICS_SUBJECT_NOT_FOUND:
-    "The promotion campaign is unavailable. Check the campaign ID.",
-  ANALYTICS_UNAVAILABLE: "This measure is temporarily unavailable. Try again.",
+    "The page exceeds the paging limit. Narrow the ID filter.",
+  ANALYTICS_UNAVAILABLE: "Analytics are temporarily unavailable. Try again.",
 };
 export class AnalyticsRequestError extends Error {
   constructor(
@@ -26,12 +25,10 @@ export class AnalyticsRequestError extends Error {
       status === 401
         ? "Your session expired. Sign in again."
         : status === 403
-          ? "Your analytics access changed. Check permissions again."
+          ? "You do not have access to this view. Check your permissions."
           : code && MESSAGES[code]
             ? MESSAGES[code]
-            : status === 404
-              ? "The analytics subject is unavailable. Check the subject ID."
-              : "The analytics request failed. Try again.",
+            : "The analytics request failed. Try again.",
     );
     this.name = "AnalyticsRequestError";
   }
@@ -48,98 +45,104 @@ function authoritative<T>(result: {
     );
   return result.data;
 }
-export async function fetchAnalytics(
-  selection: AnalyticsSelection,
+const options = (signal?: AbortSignal) => ({
+  ...(signal ? { signal } : {}),
+  cache: "no-store" as const,
+});
+
+/** KPIs and monthly activity, in the scope the server allows the caller. */
+export async function fetchOverview(
+  range: MonthRange,
+  departmentId: string,
   signal?: AbortSignal,
-): Promise<Responses[Measure]> {
-  const { measure, filters, page } = selection;
-  const invalid = filterError(measure, filters);
-  if (
-    invalid ||
-    (isPaged(measure) &&
-      (!Number.isSafeInteger(page) ||
-        page < 1 ||
-        (page - 1) * filters.pageSize > 10000))
-  )
-    throw new AnalyticsRequestError(
-      400,
-      invalid ? "VALIDATION_ERROR" : "ANALYTICS_INVALID_PAGE",
-    );
-  const options = { ...(signal ? { signal } : {}), cache: "no-store" as const };
-  const period = { from: filters.from, toExclusive: filters.toExclusive };
-  const paging = { page, pageSize: filters.pageSize };
-  switch (measure) {
-    case "tasks":
-      return authoritative(
-        await browserApi.GET("/api/v1/analytics/task-completion", {
-          ...options,
-          params: { query: period },
-        }),
-      );
-    case "departments":
-      return authoritative(
+): Promise<Overview> {
+  return authoritative(
+    await browserApi.GET("/api/v1/analytics/overview", {
+      ...options(signal),
+      params: {
+        query: {
+          ...apiPeriod(range),
+          ...(departmentId ? { departmentId } : {}),
+        },
+      },
+    }),
+  );
+}
+
+export interface DeliveryQuery {
+  view: DeliveryView;
+  range: MonthRange;
+  subjectId: string;
+  page: number;
+  pageSize: number;
+}
+/** One page of per-department or per-employee delivery, in EAT. */
+export async function fetchDelivery(
+  query: DeliveryQuery,
+  signal?: AbortSignal,
+): Promise<WorkPage> {
+  const shared = {
+    ...apiPeriod(query.range),
+    timeZone: ANALYTICS_TIME_ZONE,
+    page: query.page,
+    pageSize: query.pageSize,
+  };
+  return query.view === "departments"
+    ? authoritative(
         await browserApi.GET("/api/v1/analytics/departments", {
-          ...options,
+          ...options(signal),
           params: {
             query: {
-              ...period,
-              ...paging,
-              ...(filters.subjectId ? { departmentId: filters.subjectId } : {}),
+              ...shared,
+              ...(query.subjectId ? { departmentId: query.subjectId } : {}),
             },
           },
         }),
-      );
-    case "employees":
-      return authoritative(
+      )
+    : authoritative(
         await browserApi.GET("/api/v1/analytics/employees", {
-          ...options,
+          ...options(signal),
           params: {
             query: {
-              ...period,
-              ...paging,
-              ...(filters.subjectId ? { employeeId: filters.subjectId } : {}),
+              ...shared,
+              ...(query.subjectId ? { employeeId: query.subjectId } : {}),
             },
           },
         }),
       );
-    case "events":
-      return authoritative(
-        await browserApi.GET("/api/v1/analytics/events", {
-          ...options,
-          params: {
-            query: {
-              ...paging,
-              ...(filters.subjectId ? { eventId: filters.subjectId } : {}),
-            },
-          },
-        }),
-      );
-    case "campaigns":
-      return authoritative(
-        await browserApi.GET("/api/v1/analytics/campaigns", {
-          ...options,
-          params: {
-            query: {
-              ...paging,
-              campaignType: "MARKETING",
-              ...(filters.subjectId ? { campaignId: filters.subjectId } : {}),
-            },
-          },
-        }),
-      );
-    case "promotion":
-      return authoritative(
-        await browserApi.GET("/api/v1/analytics/promotion", {
-          ...options,
-          params: { query: { campaignId: filters.subjectId } },
-        }),
-      );
-    case "monthly":
-      return authoritative(
-        await browserApi.GET("/api/v1/analytics/monthly-activity", {
-          ...options,
-          params: { query: period },
-        }),
-      );
+}
+
+const MAX_DEPARTMENT_PAGES = 20;
+/** Department names by ID, for labels and the department filter. Only the
+ * departments the caller may read come back; a failure yields no names, and
+ * the page falls back to IDs. */
+export async function fetchDepartmentNames(
+  signal?: AbortSignal,
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  for (let page = 1; page <= MAX_DEPARTMENT_PAGES; page++) {
+    const { data } = await browserApi.GET("/api/v1/departments", {
+      ...options(signal),
+      // Integers on the wire; the generated type models them loosely.
+      params: { query: { page, pageSize: 100 } as never },
+    });
+    if (!data) break;
+    for (const department of data.items)
+      names.set(department.id, department.name);
+    if (names.size >= data.total || data.items.length === 0) break;
   }
+  return names;
+}
+
+/** People's names by ID for the employee table; empty on any failure. */
+export async function fetchPeopleNames(
+  signal?: AbortSignal,
+): Promise<Map<string, string>> {
+  const { data } = await listAllUsers(signal);
+  const names = new Map<string, string>();
+  for (const user of data?.items ?? []) {
+    const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+    names.set(user.id, name || user.email);
+  }
+  return names;
 }

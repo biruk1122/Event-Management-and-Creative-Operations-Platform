@@ -64,6 +64,47 @@ export class MonthlyAnalyticsItem {
   @ApiProperty({ type: Number, minimum: 0 }) campaignsCreated!: number;
   @ApiProperty({ type: Number, minimum: 0 }) tasksCompleted!: number;
 }
+/** One calendar month of the overview. A measure the caller's scope cannot
+ * attribute (projects have no owning department) is null, not zero. */
+export class AnalyticsOverviewMonth {
+  @ApiProperty({ example: "2026-09" }) month!: string;
+  @ApiProperty({ type: Number, minimum: 0 }) tasksCreated!: number;
+  @ApiProperty({ type: Number, minimum: 0 }) tasksCompleted!: number;
+  @ApiProperty({ type: Number, nullable: true, minimum: 0 })
+  eventsCreated!: number | null;
+  @ApiProperty({ type: Number, nullable: true, minimum: 0 })
+  projectsCreated!: number | null;
+  @ApiProperty({ type: Number, nullable: true, minimum: 0 })
+  productionsCreated!: number | null;
+  @ApiProperty({ type: Number, nullable: true, minimum: 0 })
+  campaignsCreated!: number | null;
+}
+export class AnalyticsOverviewResponse extends AnalyticsMeta {
+  @ApiProperty({
+    enum: ["organization", "department", "self"],
+    description:
+      "What the server limited this read to: every department, the caller's own department, or the caller's own assigned tasks.",
+  })
+  scope!: "organization" | "department" | "self";
+  @ApiProperty({
+    type: String,
+    format: "uuid",
+    nullable: true,
+    description: "The department a department-scoped read covers.",
+  })
+  departmentId!: string | null;
+  @ApiProperty({ enum: ["UTC", "Africa/Addis_Ababa"] })
+  timeZone!: "UTC" | "Africa/Addis_Ababa";
+  @ApiProperty({ format: "date" }) from!: string;
+  @ApiProperty({ format: "date" }) toExclusive!: string;
+  @ApiProperty({
+    type: AnalyticsWorkCounts,
+    description: "Tasks created in the period (cancelled excluded), now.",
+  })
+  counts!: AnalyticsWorkCounts;
+  @ApiProperty({ type: [AnalyticsOverviewMonth], maxItems: 12 })
+  months!: AnalyticsOverviewMonth[];
+}
 export class MonthlyAnalyticsResponse extends AnalyticsMeta {
   @ApiProperty({ format: "date" }) from!: string;
   @ApiProperty({ format: "date" }) toExclusive!: string;

@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { authStatePath } from "../fixtures/auth.js";
 import { apiBaseUrl } from "../fixtures/environment.js";
 import { expectNoWcag22AaViolations } from "../fixtures/accessibility.js";
-import {
-  cardByTitle,
-  dropdownForm,
-  dropdownResults,
-} from "../fixtures/dashboard.js";
+
+const eligible = (page: Page) =>
+  page
+    .getByRole("region", { name: "Task completion rate" })
+    .locator("dt", { hasText: "Eligible tasks" })
+    .locator("xpath=..")
+    .locator("dd")
+    .first();
 
 test.describe("analytics authoritative integration", () => {
   test.use({ storageState: authStatePath("superAdmin") });
-  test("renders and refreshes real task counts, supports URL views and responsive tables", async ({
+  test("renders and refreshes real task counts, supports URL views and responsive layouts", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -21,10 +24,7 @@ test.describe("analytics authoritative integration", () => {
     expect(token).toBeTruthy();
     const workspace = await page.request.post(
       `${apiBaseUrl}/api/v1/workspaces`,
-      {
-        headers: { "x-csrf-token": token! },
-        data: { kind: "EVENT" },
-      },
+      { headers: { "x-csrf-token": token! }, data: { kind: "EVENT" } },
     );
     expect(workspace.status()).toBe(201);
     const { id: workspaceId } = (await workspace.json()) as { id: string };
@@ -38,51 +38,34 @@ test.describe("analytics authoritative integration", () => {
     await createTask();
     const responsePromise = page.waitForResponse(
       (response) =>
-        response.url().includes("/api/v1/analytics/task-completion") &&
+        response.url().includes("/api/v1/analytics/overview") &&
         response.request().method() === "GET",
     );
+    // The default six-month period ends with the current EAT month, so a
+    // task created now is in it.
     await page.goto("/analytics");
     const response = await responsePromise;
     expect(response.ok()).toBe(true);
-    const initial = (await response.json()) as { counts: { total: number } };
-    const total = page
-      .getByText("Eligible tasks", { exact: true })
-      .locator("..")
-      .locator("dd");
-    await expect(total).toHaveText(String(initial.counts.total));
+    const initial = (await response.json()) as {
+      scope: string;
+      counts: { total: number };
+    };
+    expect(initial.scope).toBe("organization");
+    expect(initial.counts.total).toBeGreaterThan(0);
+    await expect(eligible(page)).toHaveText(String(initial.counts.total));
     await createTask();
-    // Task completion is a permanently pinned panel (not the dropdown
-    // below), so its own "Refresh measure" button is scoped by its card.
-    await cardByTitle(page, "Task completion rate")
-      .getByRole("button", { name: "Refresh measure" })
-      .click();
-    await expect(total).toHaveText(String(initial.counts.total + 1));
+    await page.getByRole("button", { name: "Refresh all" }).click();
+    await expect(eligible(page)).toHaveText(String(initial.counts.total + 1));
+    await expectNoWcag22AaViolations(page, "live analytics overview");
+
+    await page.getByRole("button", { name: "Employees" }).click();
+    await expect(page).toHaveURL(/view=employees/);
     await expect(
-      page.getByText("Task completion rate refreshed from authoritative data."),
-    ).toBeVisible();
-    await expectNoWcag22AaViolations(page, "live analytics task cohort");
-    // "monthly" is pinned too, so the dropdown below exercises a measure
-    // that remains selectable there.
-    await page.getByLabel("Analytics measure").selectOption("events");
-    await expect(page).toHaveURL(/measure=events/);
-    const eventsResults = dropdownResults(page, "Event progress");
-    // A fresh isolated schema has no guarantee of an authorized event with
-    // eligible work, so either a populated table or the honest "no
-    // matching data" message is a valid, successfully-loaded outcome here -
-    // this check is about the measure switch and URL sync, not event data.
-    await expect(
-      eventsResults
-        .getByRole("table")
-        .or(
-          eventsResults.getByText(/No matching data in your permitted scope/),
-        ),
+      page.getByRole("table", { name: "Delivery by employee" }),
     ).toBeVisible();
     for (const width of [360, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
-      await expectNoWcag22AaViolations(
-        page,
-        `live analytics events ${width}px`,
-      );
+      await expectNoWcag22AaViolations(page, `live analytics ${width}px`);
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -90,57 +73,34 @@ test.describe("analytics authoritative integration", () => {
       ).toBe(true);
     }
     await page.reload();
-    await expect(page.getByLabel("Analytics measure")).toHaveValue("events");
-    const reloadedEvents = dropdownResults(page, "Event progress");
     await expect(
-      reloadedEvents
-        .getByRole("table")
-        .or(
-          reloadedEvents.getByText(/No matching data in your permitted scope/),
-        ),
+      page.getByRole("button", { name: "Employees" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("table", { name: "Delivery by employee" }),
     ).toBeVisible();
-  });
-  test("requires a promotion subject and maps authoritative not-found without mock results", async ({
-    page,
-  }) => {
-    await page.goto("/analytics?measure=promotion");
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Enter a promotion" }),
-    ).toContainText("Enter a promotion campaign ID.");
-    await page
-      .getByLabel("Promotion campaign ID (required)")
-      .fill(randomUUID());
-    await dropdownForm(page, "Promotion performance")
-      .getByRole("button", { name: "Apply filters" })
-      .click();
-    await expect(
-      page
-        .getByRole("alert")
-        .filter({ hasText: "promotion campaign is unavailable" }),
-    ).toContainText("promotion campaign is unavailable");
-    await expect(
-      dropdownResults(page, "Promotion performance").getByRole("table"),
-    ).toHaveCount(0);
   });
 });
 
-test.describe("analytics employee access boundary", () => {
+test.describe("analytics member access", () => {
   test.use({ storageState: authStatePath("member") });
-  test("hides navigation and denies deep links without requesting sensitive measures", async ({
+  test("offers the own-task view and never requests organization measures", async ({
     page,
   }) => {
-    let requests = 0;
+    const paths: string[] = [];
     page.on("request", (request) => {
-      if (request.url().includes("/api/v1/analytics/")) requests++;
+      if (request.url().includes("/api/v1/analytics/"))
+        paths.push(new URL(request.url()).pathname);
     });
     await page.goto("/");
     await expect(
-      page.getByRole("link", { name: "Analytics", exact: true }),
-    ).toHaveCount(0);
-    await page.goto("/analytics?measure=employees");
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Analytics access required" }),
-    ).toContainText("do not have access");
-    expect(requests).toBe(0);
+      page.getByRole("link", { name: "Analytics", exact: true }).first(),
+    ).toBeVisible();
+    await page.goto("/analytics?view=employees");
+    await expect(page.getByText(/Your own assigned tasks only/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Departments" })).toHaveCount(
+      0,
+    );
+    expect(new Set(paths)).toEqual(new Set(["/api/v1/analytics/overview"]));
   });
 });

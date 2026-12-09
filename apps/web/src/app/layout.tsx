@@ -1,5 +1,11 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Inter, Space_Grotesk } from "next/font/google";
+import {
+  Geist,
+  Geist_Mono,
+  Inter,
+  Manrope,
+  Space_Grotesk,
+} from "next/font/google";
 
 import { AppProviders } from "@/components/providers/app-providers";
 import { NavigationTrailTracker } from "@/features/navigation/components/navigation-trail-tracker";
@@ -34,6 +40,15 @@ const spaceGrotesk = Space_Grotesk({
   preload: false,
 });
 
+// The Analytics page's approved heading type (Inter body, above; IDs use
+// Geist Mono). Variable only; it loads where used.
+const manrope = Manrope({
+  variable: "--font-manrope",
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  preload: false,
+});
+
 export const metadata: Metadata = {
   title: {
     default: "Nexo Operations",
@@ -55,7 +70,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${spaceGrotesk.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${spaceGrotesk.variable} ${manrope.variable} h-full antialiased`}
       // The theme-init script below adds "dark" before hydration when that
       // preference is stored/system-detected; this class diff is expected
       // and does not affect any other rendered content.

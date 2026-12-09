@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { Client } from "pg";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { components } from "../../packages/api-client/src/generated/schema.js";
 import { authStatePath } from "../fixtures/auth.js";
 import { expectNoWcag22AaViolations } from "../fixtures/accessibility.js";
@@ -16,9 +15,8 @@ import {
   analyticsPeriod,
   seedAnalyticsFixture,
 } from "../fixtures/analytics.js";
-import { cardByTitle } from "../fixtures/dashboard.js";
 
-type Schemas = components["schemas"];
+type Overview = components["schemas"]["AnalyticsOverviewResponse"];
 let fixture: Awaited<ReturnType<typeof seedAnalyticsFixture>>;
 test.beforeAll(async () => {
   fixture = await seedAnalyticsFixture();
@@ -27,476 +25,382 @@ test.afterAll(async () => {
   await fixture?.cleanup();
 });
 
-function selection(
-  measure: string,
-  subjectId?: string,
-  extra: Record<string, string> = {},
-) {
-  return `/analytics?${new URLSearchParams({ measure, ...analyticsPeriod, ...(subjectId ? { subjectId } : {}), ...extra })}`;
-}
+/*
+ * The fixture's month, September 2001, read in East Africa Time (UTC+3):
+ * - Aug 31 23:59:59.999Z (department B, completed) is Sep 1 02:59 EAT: in.
+ * - Sep 30 23:59:59.999Z (department B, under review) is Oct 1 EAT: out.
+ * - Oct 1 00:00Z (department B, completed) is out; the cancelled task is
+ *   excluded from the cohort but counted as a creation.
+ * So the organization cohort is 3 tasks: 2 completed, 1 pending and overdue.
+ */
+const SEPTEMBER = "/analytics?from=2001-09&to=2001-09";
+const overviewQuery = { ...analyticsPeriod };
+
 function endpoint(path: string, query: Record<string, string | number> = {}) {
-  return `${apiBaseUrl}/api/v1/analytics/${path}?${new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]))}`;
+  return `${apiBaseUrl}/api/v1/analytics/${path}?${new URLSearchParams(
+    Object.entries(query).map(([key, value]) => [key, String(value)]),
+  )}`;
 }
-async function metric<K extends keyof Schemas>(
-  page: Page,
-  path: string,
-  query: Record<string, string | number> = {},
-) {
-  const response = await page.request.get(endpoint(path, query));
+async function overview(page: Page, query: Record<string, string> = {}) {
+  const response = await page.request.get(
+    endpoint("overview", { ...overviewQuery, ...query }),
+  );
   expect(response.status()).toBe(200);
   expect(response.headers()["cache-control"]).toContain("no-store");
-  const data = (await response.json()) as Schemas[K] & {
-    asOf: string;
-    freshness: string;
-  };
-  expect(Number.isFinite(Date.parse(data.asOf))).toBe(true);
+  const data = (await response.json()) as Overview;
   expect(data.freshness).toBe("live-current-state");
+  expect(data.timeZone).toBe("Africa/Addis_Ababa");
   return data;
 }
-async function workRow(
+const kpis = (page: Page) =>
+  page.getByRole("region", { name: "Task completion rate" });
+async function expectKpis(
   page: Page,
-  id: string,
-  completed: number,
-  total: number,
-  percent: string,
-  pending?: number,
-  overdue?: number,
+  values: {
+    total: number;
+    completed: number;
+    pending: number;
+    overdue: number;
+  },
 ) {
-  const row = page
+  const region = kpis(page);
+  for (const [label, value] of [
+    ["Eligible tasks", values.total],
+    ["Completed", values.completed],
+    ["Pending", values.pending],
+    ["Overdue", values.overdue],
+  ] as const)
+    await expect(
+      region
+        .locator("dt", { hasText: label })
+        .locator("xpath=..")
+        .locator("dd")
+        .first(),
+    ).toHaveText(String(value));
+}
+const exactRow = (page: Page, month: string) =>
+  page
+    .getByRole("table", { name: "Exact monthly values" })
     .getByRole("row")
-    .filter({ has: page.getByRole("rowheader", { name: id, exact: true }) });
-  await expect(row).toBeVisible();
-  await expect(row.locator("td").nth(0)).toHaveText(`${completed} / ${total}`);
-  await expect(row.locator("td").nth(1)).toContainText(percent);
-  if (pending !== undefined)
-    await expect(row.locator("td").nth(2)).toHaveText(String(pending));
-  if (overdue !== undefined)
-    await expect(row.locator("td").nth(3)).toHaveText(String(overdue));
+    .filter({ hasText: month });
+async function openExactValues(page: Page) {
+  const summary = page.locator("summary", { hasText: "Exact monthly values" });
+  const details = page.locator("details", { has: summary });
+  if (
+    !(await details.evaluate((element) => (element as HTMLDetailsElement).open))
+  )
+    await summary.click();
 }
-async function taskCount(page: Page, name: string, value: number) {
-  await expect(
-    page.getByText(name, { exact: true }).locator("..").locator("dd"),
-  ).toHaveText(String(value));
+const deliveryTable = (page: Page, kind: "department" | "employee") =>
+  page.getByRole("table", { name: `Delivery by ${kind}` });
+function deliveryRow(table: Locator, id: string) {
+  return table.getByRole("row").filter({
+    has: table.page().locator(`[title="${id}"]`),
+  });
 }
-/**
- * Task completion, department performance and monthly activity are
- * permanently pinned panels on the Analytics page (not the dropdown below)
- * and hold no router state - their own period/subject fields replace the
- * old `?from=&toExclusive=&subjectId=` URL pattern `selection()` used.
- */
-async function applyPinnedFilters(
-  panel: ReturnType<Page["locator"]>,
-  filters: { from?: string; toExclusive?: string; subjectId?: string },
+async function expectRow(
+  table: Locator,
+  id: string,
+  ratio: string,
+  rate: string,
+  pending: number,
+  overdue: number,
 ) {
-  if (filters.from !== undefined) {
-    const fromField = panel.getByLabel(
-      /Activity month start \(UTC\)|Creation period start \(UTC\)/,
-    );
-    await fromField.fill(filters.from);
-  }
-  if (filters.toExclusive !== undefined)
-    await panel.getByLabel("End (exclusive, UTC)").fill(filters.toExclusive);
-  if (filters.subjectId !== undefined)
-    await panel.getByLabel("Department ID (optional)").fill(filters.subjectId);
-  await panel.getByRole("button", { name: "Apply filters" }).click();
+  const row = deliveryRow(table, id);
+  await expect(row).toBeVisible();
+  const cells = row.getByRole("cell");
+  await expect(cells.nth(1)).toContainText(ratio);
+  await expect(cells.nth(2)).toHaveText(rate);
+  await expect(cells.nth(3)).toHaveText(String(pending));
+  await expect(cells.nth(4)).toHaveText(String(overdue));
 }
 
-test.describe("ANA-06 management fixture journeys", () => {
+test.describe("ANA-06 organization journeys (Super Admin)", () => {
+  // The "manager" fixture account is a Super Admin.
   test.use({ storageState: authStatePath("manager") });
-  test("all seven rendered measures match known authoritative facts", async ({
+
+  test("KPIs, monthly values and delivery match known authoritative facts in EAT", async ({
     page,
   }) => {
     test.setTimeout(90_000);
-    const task = await metric<"TaskAnalyticsResponse">(
-      page,
-      "task-completion",
-      analyticsPeriod,
-    );
-    expect(task.counts).toEqual({
-      completed: 1,
-      total: 3,
-      pending: 2,
-      overdue: 1,
-      percent: 33,
+    const api = await overview(page);
+    expect(api).toMatchObject({
+      scope: "organization",
+      departmentId: null,
+      counts: { total: 3, completed: 2, pending: 1, overdue: 1, percent: 67 },
+      months: [
+        {
+          month: "2001-09",
+          tasksCreated: 4,
+          tasksCompleted: 2,
+          eventsCreated: 2,
+          projectsCreated: 1,
+          productionsCreated: 1,
+          campaignsCreated: 2,
+        },
+      ],
     });
-    await page.goto("/analytics");
-    const tasksPanel = cardByTitle(page, "Task completion rate");
-    await applyPinnedFilters(tasksPanel, analyticsPeriod);
+    await page.goto(SEPTEMBER);
     await expect(
-      tasksPanel.getByRole("img", { name: "Completion: 33% (1 of 3)" }),
+      page.getByRole("heading", { level: 1, name: "Management analytics" }),
     ).toBeVisible();
-    for (const [name, value] of Object.entries({
-      "Eligible tasks": 3,
-      Completed: 1,
-      Pending: 2,
-      Overdue: 1,
-    }))
-      await taskCount(page, name, value);
-    await expect(tasksPanel.locator("time").first()).toHaveAttribute(
-      "datetime",
-      /T.*Z$/,
-    );
-    await expectNoWcag22AaViolations(page, "ANA-06 task cohort");
-
-    const department = await metric<"WorkAnalyticsPageResponse">(
-      page,
-      "departments",
-      { ...analyticsPeriod, departmentId: fixture.departmentA },
-    );
-    expect(department.items).toEqual([
-      {
-        id: fixture.departmentA,
-        completed: 1,
-        total: 2,
-        pending: 1,
-        overdue: 1,
-        percent: 50,
-      },
-    ]);
-    const departmentsPanel = cardByTitle(page, "Department performance");
-    await applyPinnedFilters(departmentsPanel, {
-      ...analyticsPeriod,
-      subjectId: fixture.departmentA,
-    });
     await expect(
-      departmentsPanel.getByRole("img", {
-        name: "Department performance comparison",
-      }),
+      page.getByRole("img", { name: "Completion rate 66.7 percent" }),
     ).toBeVisible();
-    await workRow(page, fixture.departmentA, 1, 2, "50%", 1, 1);
-    await expectNoWcag22AaViolations(page, "ANA-06 department cohort");
-
-    const employee = await metric<"WorkAnalyticsPageResponse">(
-      page,
-      "employees",
-      { ...analyticsPeriod, employeeId: fixture.employeeId },
-    );
-    expect(employee.items).toEqual([
-      {
-        id: fixture.employeeId,
-        completed: 1,
-        total: 1,
-        pending: 0,
-        overdue: 0,
-        percent: 100,
-      },
-    ]);
-    const manager = await metric<"WorkAnalyticsPageResponse">(
-      page,
-      "employees",
-      { ...analyticsPeriod, employeeId: fixture.managerId },
-    );
-    expect(manager.items[0]).toMatchObject({
-      completed: 1,
-      total: 2,
-      pending: 1,
-      overdue: 1,
-      percent: 50,
-    });
-    await page.goto(selection("employees", fixture.employeeId));
     await expect(
-      page.getByRole("figure", { name: "Employee performance comparison" }),
-    ).toContainText(
-      `Subject: ${fixture.employeeId} — 100% (1 / 1 completed / eligible)`,
-    );
-    await workRow(page, fixture.employeeId, 1, 1, "100%", 0, 0);
-    await expect(
-      page.getByText(/employee totals are not additive/),
+      page.getByText("2 of 3 eligible tasks delivered this period"),
     ).toBeVisible();
-    await expectNoWcag22AaViolations(page, "ANA-06 employee cohort");
-
-    const events = await metric<"ProgressAnalyticsPageResponse">(
-      page,
-      "events",
-      { eventId: fixture.event },
-    );
-    expect(events.items).toEqual([
-      { id: fixture.event, completed: 3, total: 5, percent: 60 },
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
+    await expect(
+      page.getByText(/Organization-wide: every department's work/),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("listitem", { name: "Sep 2001: 4 created, 2 completed" }),
+    ).toBeVisible();
+    await openExactValues(page);
+    await expect(exactRow(page, "2001-09").getByRole("cell")).toHaveText([
+      "2001-09",
+      "4",
+      "2",
+      "1",
+      "1",
+      "2",
+      "2",
     ]);
-    await page.goto(selection("events", fixture.event));
-    await expect(
-      page.getByRole("figure", { name: "Event progress comparison" }),
-    ).toContainText("60% (3 / 5 completed / eligible)");
-    await workRow(page, fixture.event, 3, 5, "60%");
-    await expectNoWcag22AaViolations(page, "ANA-06 event progress");
-
-    const campaigns = await metric<"ProgressAnalyticsPageResponse">(
-      page,
-      "campaigns",
-      { campaignId: fixture.marketing, campaignType: "MARKETING" },
+    const departments = deliveryTable(page, "department");
+    await expectRow(
+      departments,
+      fixture.departmentA,
+      "1 of 2 tasks",
+      "50%",
+      1,
+      1,
     );
-    expect(campaigns.items).toEqual([
-      { id: fixture.marketing, completed: 1, total: 2, percent: 50 },
-    ]);
-    await page.goto(selection("campaigns", fixture.marketing));
-    await expect(
-      page.getByRole("figure", {
-        name: "Marketing campaign progress comparison",
-      }),
-    ).toContainText("50% (1 / 2 completed / eligible)");
-    await workRow(page, fixture.marketing, 1, 2, "50%");
-    await expectNoWcag22AaViolations(page, "ANA-06 marketing progress");
-
-    const promotion = await metric<"PromotionAnalyticsResponse">(
-      page,
-      "promotion",
-      { campaignId: fixture.promotion },
+    await expectRow(
+      departments,
+      fixture.departmentB,
+      "1 of 1 tasks",
+      "100%",
+      0,
+      0,
     );
-    expect(promotion.items).toEqual([
-      { channel: "RADIO_PROMOTION", completed: 1, total: 2, percent: 50 },
-    ]);
-    await page.goto(selection("promotion", fixture.promotion));
-    await expect(
-      page.getByRole("figure", { name: "Promotion performance comparison" }),
-    ).toContainText(
-      "Channel: radio promotion — 50% (1 / 2 completed / eligible)",
+    await expect(deliveryRow(departments, fixture.departmentA)).toContainText(
+      "Marketing · Department",
     );
-    const radio = page.getByRole("row").filter({
-      has: page.getByRole("rowheader", {
-        name: "radio promotion",
-        exact: true,
-      }),
-    });
-    await expect(radio.locator("td")).toHaveText(["1 / 2", "50%"]);
-    await expect(
-      page.getByRole("rowheader", { name: "social media" }),
-    ).toHaveCount(0);
-    await expectNoWcag22AaViolations(page, "ANA-06 promotion denominator");
-
-    const monthly = await metric<"MonthlyAnalyticsResponse">(
-      page,
-      "monthly-activity",
-      analyticsPeriod,
-    );
-    expect(monthly.items).toEqual([
-      {
-        month: "2001-09",
-        tasksCreated: 4,
-        eventsCreated: 2,
-        projectsCreated: 1,
-        productionsCreated: 1,
-        campaignsCreated: 2,
-        tasksCompleted: 2,
-      },
-    ]);
-    const monthlyPanel = cardByTitle(page, "Monthly activity");
-    await applyPinnedFilters(monthlyPanel, analyticsPeriod);
-    await expect(monthlyPanel.getByRole("figure")).toHaveCount(6);
-    // The accessible name lives on the role="img" wrapper, but the exact
-    // per-point text ("month: value") is its sibling sr-only description
-    // inside the same <figure> - Recharts' own rendered SVG ticks (axis
-    // labels, not data-point text) are the only text inside the img div
-    // itself.
-    await expect(
-      monthlyPanel
-        .getByRole("img", { name: "Tasks created: count by UTC month" })
-        .locator(".."),
-    ).toContainText("2001-09: 4");
-    await expect(
-      page
-        .getByRole("row")
-        .filter({
-          has: page.getByRole("rowheader", { name: "2001-09", exact: true }),
-        })
-        .locator("td"),
-    ).toHaveText(["4", "2", "1", "1", "2", "2"]);
-    await expectNoWcag22AaViolations(page, "ANA-06 distinct monthly sources");
+    await expectNoWcag22AaViolations(page, "ANA-06 organization overview");
   });
 
-  test("empty entities, missing subjects and UTC boundaries remain distinct", async ({
+  test("the department filter narrows KPIs, charts and the table together", async ({
     page,
   }) => {
-    const empty = await metric<"WorkAnalyticsPageResponse">(
-      page,
-      "departments",
-      { ...analyticsPeriod, departmentId: fixture.emptyDepartment },
+    test.setTimeout(60_000);
+    await page.goto(SEPTEMBER);
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
+    const overviewRequest = page.waitForResponse(
+      (response) =>
+        response.url().includes("/analytics/overview") &&
+        response.url().includes(`departmentId=${fixture.departmentA}`),
     );
-    expect(empty.items[0]).toMatchObject({
-      completed: 0,
-      total: 0,
-      pending: 0,
-      overdue: 0,
-      percent: null,
+    await page.getByRole("combobox", { name: "Department" }).selectOption({
+      label: "Marketing",
     });
-    await page.goto("/analytics");
-    const departmentsPanel = cardByTitle(page, "Department performance");
-    await applyPinnedFilters(departmentsPanel, {
-      ...analyticsPeriod,
-      subjectId: fixture.emptyDepartment,
+    expect((await overviewRequest).status()).toBe(200);
+    await expect(page).toHaveURL(
+      new RegExp(`department=${fixture.departmentA}`),
+    );
+    await expectKpis(page, { total: 2, completed: 1, pending: 1, overdue: 1 });
+    await expect(
+      page.getByText(/One department only: Marketing/),
+    ).toBeVisible();
+    // Projects have no owning department, so the narrowed view drops them.
+    await expect(page.getByText("Projects created")).toHaveCount(0);
+    const departments = deliveryTable(page, "department");
+    await expect(departments.getByRole("row")).toHaveCount(2);
+    await expectRow(
+      departments,
+      fixture.departmentA,
+      "1 of 2 tasks",
+      "50%",
+      1,
+      1,
+    );
+    // The selection survives a reload because it lives in the URL.
+    await page.reload();
+    await expect(
+      page.getByRole("combobox", { name: "Department" }),
+    ).toHaveValue(fixture.departmentA);
+    await expectKpis(page, { total: 2, completed: 1, pending: 1, overdue: 1 });
+    await page.getByRole("combobox", { name: "Department" }).selectOption("");
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
+  });
+
+  test("periods, the ID filter, tabs and paging follow server order and bounds", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto(SEPTEMBER);
+    await expect(
+      page.getByRole("button", {
+        name: /Date range: Sep 1, 2001 → Oct 1, 2001/,
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+    const departments = deliveryTable(page, "department");
+    await expect(departments.getByRole("row")).toHaveCount(26);
+    const pager = page.getByText(/^Page 1 of \d+ · \d+ authorized subjects/);
+    await expect(pager).toBeVisible();
+    const total = Number(
+      /· (\d+) authorized/.exec((await pager.textContent())!)![1],
+    );
+    expect(total).toBeGreaterThan(25);
+    const first = await departments
+      .locator("[title]")
+      .first()
+      .getAttribute("title");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(page.getByText(/^Page 2 of/)).toBeVisible();
+    await expect(departments.locator(`[title="${first}"]`)).toHaveCount(0);
+    await page.getByLabel("Rows per page").selectOption("50");
+    await expect(page).not.toHaveURL(/page=2/);
+    await expect(departments.getByRole("row")).toHaveCount(
+      Math.min(total, 50) + 1,
+    );
+
+    const idField = page.getByRole("textbox", {
+      name: "Department ID (optional)",
     });
-    await workRow(
-      page,
+    await idField.fill("not-a-department");
+    await idField.press("Enter");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "complete ID" }),
+    ).toBeVisible();
+    await idField.fill(fixture.emptyDepartment);
+    await idField.press("Enter");
+    await expect(page).toHaveURL(
+      new RegExp(`subject=${fixture.emptyDepartment}`),
+    );
+    await expectRow(
+      departments,
       fixture.emptyDepartment,
-      0,
-      0,
       "No eligible work",
+      "—",
       0,
       0,
     );
-    await applyPinnedFilters(departmentsPanel, { subjectId: randomUUID() });
+    await expect(departments.getByRole("row")).toHaveCount(2);
+
+    await page.getByRole("button", { name: "Employees" }).click();
+    await expect(page).toHaveURL(/view=employees/);
+    await expect(page).not.toHaveURL(/subject=/);
+    const employees = deliveryTable(page, "employee");
+    await page
+      .getByRole("textbox", { name: "Subject ID (optional)" })
+      .fill(fixture.employeeId);
+    await page
+      .getByRole("textbox", { name: "Subject ID (optional)" })
+      .press("Enter");
+    await expectRow(
+      employees,
+      fixture.employeeId,
+      "1 of 1 tasks",
+      "100%",
+      0,
+      0,
+    );
+    // People are named from the user directory: full name, else email.
+    await expect(deliveryRow(employees, fixture.employeeId)).toContainText(
+      /(Robin Doer|member@e2e\.test) · Employee/,
+    );
+
+    // Presets end with the current EAT month; one month is a single bar.
+    await page.getByRole("button", { name: "1M", exact: true }).click();
+    await expect(page).toHaveURL(/period=1M/);
     await expect(
-      departmentsPanel.getByText(/No matching data in your permitted scope/),
-    ).toBeVisible();
-    await expect(departmentsPanel.getByRole("table")).toHaveCount(0);
-    const zero = await metric<"ProgressAnalyticsPageResponse">(page, "events", {
-      eventId: fixture.emptyEvent,
-    });
-    expect(zero.items[0]).toMatchObject({
-      completed: 0,
-      total: 0,
-      percent: null,
-    });
-    const extended = await metric<"TaskAnalyticsResponse">(
-      page,
-      "task-completion",
-      { ...analyticsPeriod, toExclusive: "2001-10-02" },
-    );
-    expect(extended.counts).toEqual({
-      completed: 2,
-      total: 4,
-      pending: 2,
-      overdue: 1,
-      percent: 50,
-    });
-    const tasksPanel = cardByTitle(page, "Task completion rate");
-    await applyPinnedFilters(tasksPanel, {
-      ...analyticsPeriod,
-      toExclusive: "2001-10-02",
-    });
-    await taskCount(page, "Eligible tasks", 4);
-    const monthlyPanel = cardByTitle(page, "Monthly activity");
-    await applyPinnedFilters(monthlyPanel, {
-      from: "2000-01-01",
-      toExclusive: "2000-03-01",
-    });
-    for (const month of ["2000-01", "2000-02"])
-      await expect(
-        monthlyPanel
-          .getByRole("rowheader", { name: month, exact: true })
-          .locator("..")
-          .locator("td"),
-      ).toHaveText(["0", "0", "0", "0", "0", "0"]);
+      page.locator(
+        "ul[aria-label='Tasks created and completed by month'] > li",
+      ),
+    ).toHaveCount(1);
+    await page.getByRole("button", { name: "12M", exact: true }).click();
+    await expect(
+      page.locator(
+        "ul[aria-label='Tasks created and completed by month'] > li",
+      ),
+    ).toHaveCount(12);
   });
 
-  test("bounded pagination follows the server's authorized ID ordering", async ({
+  test("an empty period says so instead of drawing zero bars", async ({
     page,
   }) => {
-    const first = await metric<"WorkAnalyticsPageResponse">(
-      page,
-      "departments",
-      { ...analyticsPeriod, page: 1, pageSize: 25 },
-    );
-    const second = await metric<"WorkAnalyticsPageResponse">(
-      page,
-      "departments",
-      { ...analyticsPeriod, page: 2, pageSize: 25 },
-    );
-    expect(first.total).toBeGreaterThanOrEqual(29);
-    expect(first.items).toHaveLength(25);
-    expect(second.total).toBe(first.total);
-    expect(first.items.map((row) => row.id)).toEqual(
-      first.items.map((row) => row.id).sort(),
-    );
-    expect(
-      second.items.some((row) =>
-        first.items.some((previous) => previous.id === row.id),
-      ),
-    ).toBe(false);
-    await page.goto("/analytics");
-    const panel = cardByTitle(page, "Department performance");
-    await applyPinnedFilters(panel, analyticsPeriod);
-    await expect(panel.getByRole("rowheader")).toHaveText(
-      first.items.map((row) => row.id),
-    );
-    await panel.getByRole("button", { name: "Next page" }).click();
-    await expect(panel.getByRole("rowheader")).toHaveText(
-      second.items.map((row) => row.id),
-    );
+    await page.goto("/analytics?from=1999-01&to=1999-03");
+    await expect(page.getByText("No activity in this period")).toBeVisible();
+    await expect(
+      page.getByText("No eligible tasks in this period yet"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("img", { name: "Completion rate not available" }),
+    ).toBeVisible();
+    await expectKpis(page, { total: 0, completed: 0, pending: 0, overdue: 0 });
+    await expectNoWcag22AaViolations(page, "ANA-06 empty period");
   });
 
   test("invalid inputs never become broad reads and server bounds return Problem Details", async ({
     page,
   }) => {
-    for (const [path, query, code] of [
-      [
-        "task-completion",
-        { ...analyticsPeriod, from: "2001-02-30" },
-        "ANALYTICS_INVALID_RANGE",
-      ],
-      [
-        "task-completion",
-        { from: "2000-01-01", toExclusive: "2002-01-01" },
-        "ANALYTICS_INVALID_RANGE",
-      ],
-      [
-        "departments",
-        { ...analyticsPeriod, page: "102", pageSize: "100" },
-        "ANALYTICS_INVALID_PAGE",
-      ],
-      [
-        "departments",
-        { ...analyticsPeriod, pageSize: "101" },
-        "VALIDATION_ERROR",
-      ],
-      [
-        "monthly-activity",
-        { from: "2001-09-02", toExclusive: "2001-10-01" },
-        "ANALYTICS_INVALID_RANGE",
-      ],
-    ] as const) {
-      const response = await page.request.get(endpoint(path, query));
-      expect(response.status()).toBe(400);
+    // A hand-edited link with a 24-month range falls back to the default.
+    await page.goto(
+      "/analytics?from=2000-01&to=2001-12&department=everything&page=-4&size=9999",
+    );
+    await expect(page.getByRole("button", { name: "6M" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(
+      page.getByRole("combobox", { name: "Department" }),
+    ).toHaveValue("");
+    for (const query of [
+      { from: "2001-09-02", toExclusive: "2001-10-01" },
+      { from: "2000-01-01", toExclusive: "2001-02-01" },
+      { from: "2001-10-01", toExclusive: "2001-09-01" },
+      { ...analyticsPeriod, departmentId: "not-a-uuid" },
+      { ...analyticsPeriod, employeeId: fixture.employeeId },
+    ]) {
+      const response = await page.request.get(endpoint("overview", query));
+      expect(response.status(), JSON.stringify(query)).toBe(400);
       expect(response.headers()["content-type"]).toContain(
         "application/problem+json",
       );
-      expect(await response.json()).toMatchObject({ code });
     }
-    let requests = 0;
-    page.on("request", (request) => {
-      if (request.url().includes("/api/v1/analytics/")) requests++;
-    });
-    await page.goto("/analytics");
-    // Three pinned panels fetch concurrently on load; wait for that initial
-    // burst to finish before zeroing the counter, or it races the reset.
-    await page.waitForLoadState("networkidle");
-    requests = 0;
-    // Task completion is a pinned panel with no URL filter state - its own
-    // date field drives this client-side validation now, never a query
-    // parameter. An invalid "page" deep link has no UI equivalent to test:
-    // the pinned department panel only exposes Next/Previous page buttons,
-    // never a free-typed page number.
-    // A real native date input rejects an out-of-range calendar date
-    // (there is no 2001-02-30) outright rather than holding it as text, so
-    // a backward-but-well-formed range exercises the same client-side
-    // `filterError` guard without fighting browser date-input sanitization.
-    const tasksPanel = cardByTitle(page, "Task completion rate");
-    await tasksPanel
-      .getByLabel("End (exclusive, UTC)")
-      .fill(analyticsPeriod.from);
+    expect(
+      (
+        await page.request.get(
+          endpoint("departments", {
+            ...analyticsPeriod,
+            timeZone: "Europe/Paris",
+          }),
+        )
+      ).status(),
+    ).toBe(400);
+    // The custom range picker refuses more than 12 months.
+    await page.getByRole("button", { name: /Date range/ }).click();
+    await page.getByLabel("From", { exact: true }).fill("2000-01");
+    await page.getByLabel("To", { exact: true }).fill("2001-06");
     await expect(
-      tasksPanel.getByRole("alert").filter({ hasText: "must be after start" }),
+      page.getByRole("alert").filter({ hasText: "at most 12" }),
     ).toBeVisible();
-    expect(requests).toBe(0);
+    await expect(page.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
-  test("a real source timeout shows partial failure and recovers without synthetic zeroes", async ({
+  test("a real source timeout shows a failure and recovers without synthetic zeroes", async ({
     page,
   }) => {
     test.setTimeout(60_000);
-    await page.goto("/analytics");
-    const departmentsPanel = cardByTitle(page, "Department performance");
-    await applyPinnedFilters(departmentsPanel, {
-      ...analyticsPeriod,
-      subjectId: fixture.departmentA,
-    });
-    await workRow(page, fixture.departmentA, 1, 2, "50%", 1, 1);
+    await page.goto(SEPTEMBER);
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
     const db = analyticsDatabaseUrl(),
       schema = schemaOf(db);
     assertSchemaName(schema);
     const lock = new Client({ connectionString: db });
     await lock.connect();
-    const tasksPanel = cardByTitle(page, "Task completion rate");
-    await applyPinnedFilters(tasksPanel, analyticsPeriod);
     try {
       await lock.query(`SET search_path TO "${schema}"`);
       await lock.query("BEGIN");
@@ -504,39 +408,33 @@ test.describe("ANA-06 management fixture journeys", () => {
       await lock.query("LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE");
       const failed = page.waitForResponse(
         (response) =>
-          response.url().includes("/analytics/task-completion") &&
+          response.url().includes("/analytics/overview") &&
           response.status() === 503,
       );
-      // Task completion is pinned and always fetches on its own; forcing a
-      // fresh fetch while the table is locked is what reproduces the
-      // timeout, not a dropdown measure switch.
-      await tasksPanel.getByRole("button", { name: "Refresh measure" }).click();
-      const response = await failed;
-      expect(await response.json()).toMatchObject({
+      await page
+        .getByRole("button", { name: "Refresh monthly activity" })
+        .click();
+      expect(await (await failed).json()).toMatchObject({
         code: "ANALYTICS_UNAVAILABLE",
       });
       await expect(
-        tasksPanel
-          .getByRole("alert")
-          .filter({ hasText: "temporarily unavailable" }),
+        page.getByRole("alert").filter({ hasText: "temporarily unavailable" }),
       ).toBeVisible();
-      await expect(tasksPanel.getByRole("meter")).toHaveCount(0);
-      await expect(
-        tasksPanel.getByText("Eligible tasks", { exact: true }),
-      ).toHaveCount(0);
+      await expect(kpis(page)).toHaveCount(0);
     } finally {
       await lock.query("ROLLBACK");
       await lock.end();
     }
-    await tasksPanel.getByRole("button", { name: "Try again" }).click();
-    await taskCount(page, "Eligible tasks", 3);
-    await expect(tasksPanel.getByText(/temporarily unavailable/)).toHaveCount(
-      0,
-    );
+    await page
+      .getByRole("alert")
+      .filter({ hasText: "temporarily unavailable" })
+      .getByRole("button", { name: "Try again" })
+      .click();
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
     await expectNoWcag22AaViolations(page, "ANA-06 timeout recovery");
   });
 
-  test("migrations and all seven warm HTTP reads satisfy the quality gate", async ({
+  test("migrations and the page's warm HTTP reads satisfy the quality gate", async ({
     page,
   }, testInfo) => {
     test.setTimeout(120_000);
@@ -547,15 +445,13 @@ test.describe("ANA-06 management fixture journeys", () => {
     expect(await countAppliedMigrations(analyticsDatabaseUrl())).toBe(
       migrationCount,
     );
+    const eat = { ...analyticsPeriod, timeZone: "Africa/Addis_Ababa" };
     const timings: Record<string, { samples: number[]; p95: number }> = {};
     for (const [path, query] of [
-      ["task-completion", analyticsPeriod],
-      ["departments", { ...analyticsPeriod, pageSize: 25 }],
-      ["employees", { ...analyticsPeriod, pageSize: 25 }],
-      ["events", { eventId: fixture.event }],
-      ["campaigns", { campaignId: fixture.marketing }],
-      ["promotion", { campaignId: fixture.promotion }],
-      ["monthly-activity", analyticsPeriod],
+      ["overview", { from: "2001-01-01", toExclusive: "2002-01-01" }],
+      ["overview", { ...analyticsPeriod, departmentId: fixture.departmentA }],
+      ["departments", { ...eat, pageSize: 25 }],
+      ["employees", { ...eat, pageSize: 25 }],
     ] as const) {
       const url = endpoint(path, query);
       expect((await page.request.get(url)).ok()).toBe(true);
@@ -566,7 +462,7 @@ test.describe("ANA-06 management fixture journeys", () => {
         samples.push(performance.now() - started);
       }
       const p95 = [...samples].sort((a, b) => a - b)[18]!;
-      timings[path] = { samples, p95 };
+      timings[url] = { samples, p95 };
       expect(
         p95,
         `${path} warm p95; samples ${JSON.stringify(samples)}`,
@@ -587,140 +483,227 @@ test.describe("ANA-06 management fixture journeys", () => {
   });
 });
 
-test.describe("ANA-06 department boundary", () => {
-  test.use({ storageState: authStatePath("deptManager") });
-  test("own department, denied subjects, no department and membership changes stay scoped", async ({
+test.describe("ANA-06 Admin scope", () => {
+  test.use({ storageState: authStatePath("admin") });
+  test("an Admin reads the organization but not per-employee delivery", async ({
     page,
   }) => {
-    test.setTimeout(120_000);
-    // Department performance is a permanently pinned panel for a department
-    // manager (not dropdown-selectable), and it has no URL-driven subject
-    // filter - its own "Department ID (optional)" field drives that instead.
-    await page.goto("/analytics");
-    let panel = cardByTitle(page, "Department performance");
-    await applyPinnedFilters(panel, analyticsPeriod);
-    await workRow(page, fixture.departmentA, 1, 2, "50%", 1, 1);
-    await expect(page.getByRole("rowheader")).toHaveCount(1);
-    // No management grant survives without a department (see below), and
-    // department performance is excluded from the dropdown regardless - so
-    // there is nothing left to choose from and no dropdown renders at all.
-    await expect(page.getByLabel("Analytics measure")).toHaveCount(0);
-    await panel
-      .getByLabel("Department ID (optional)")
-      .fill(fixture.departmentB);
-    await panel.getByRole("button", { name: "Apply filters" }).click();
+    const api = await overview(page);
+    expect(api).toMatchObject({
+      scope: "organization",
+      counts: { total: 3, completed: 2 },
+    });
+    await page.goto(SEPTEMBER);
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
     await expect(
-      panel.getByText(/No matching data in your permitted scope/),
+      page.getByRole("button", { name: "Departments" }),
     ).toBeVisible();
-    const denied = await page.request.get(
-      endpoint("employees", {
-        ...analyticsPeriod,
-        employeeId: fixture.employeeId,
-      }),
+    await expect(page.getByRole("button", { name: "Employees" })).toHaveCount(
+      0,
     );
-    expect(denied.status()).toBe(403);
-    await fixture.setManagerDepartment(null);
-    try {
-      await page.goto("/analytics");
-      await expect(
-        page.getByRole("heading", {
-          name: "Analytics access required",
-          exact: true,
-        }),
-      ).toBeVisible();
-      await fixture.setManagerDepartment(fixture.departmentB);
-      await page.goto("/analytics");
-      panel = cardByTitle(page, "Department performance");
-      await applyPinnedFilters(panel, analyticsPeriod);
-      await workRow(page, fixture.departmentB, 0, 1, "0%", 1, 0);
-      await expect(
-        page.getByRole("rowheader", { name: fixture.departmentA }),
-      ).toHaveCount(0);
-      // Same grants, changed department: focus recheck must not resurrect A.
-      await panel
-        .getByLabel("Department ID (optional)")
-        .fill(fixture.departmentA);
-      await fixture.setManagerDepartment(fixture.departmentA);
-      // Window focus only revalidates permissions once they are stale
-      // (staleTime 30s); there is deliberately no background poll. Wait out
-      // the stale window so the focus recheck below is a real refetch.
-      await page.waitForTimeout(31_000);
-      const access = page.waitForResponse(
-        (response) => response.url().includes("/auth/me/permissions"),
-        { timeout: 45_000 },
-      );
-      // The access recheck landing is not the same moment the pinned
-      // department panel's own re-fetch (triggered reactively by its new
-      // epoch) lands - wait for that too, or the table can still show the
-      // previous department's stale response when the assertion below runs.
-      const refetched = page.waitForResponse(
-        (response) =>
-          response.url().includes("/analytics/departments") &&
-          response.status() === 200,
-        { timeout: 45_000 },
-      );
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event("visibilitychange"));
-      });
-      // Exercise the visibility event consumed by the hook; API responses stay real.
-      await access;
-      await refetched;
-      await workRow(page, fixture.departmentA, 1, 2, "50%", 1, 1);
-      await expect(panel.getByLabel("Department ID (optional)")).toHaveValue(
-        fixture.departmentA,
-      );
-      await expectNoWcag22AaViolations(page, "ANA-06 department-scoped access");
-    } finally {
-      await fixture.setManagerDepartment(fixture.departmentA);
-    }
+    expect(
+      (
+        await page.request.get(
+          endpoint("employees", {
+            ...analyticsPeriod,
+            employeeId: fixture.employeeId,
+          }),
+        )
+      ).status(),
+    ).toBe(403);
+    // A hand-edited link cannot open the employee table either.
+    await page.goto(`${SEPTEMBER}&view=employees`);
+    await expect(deliveryTable(page, "department")).toBeVisible();
+    await expect(deliveryTable(page, "employee")).toHaveCount(0);
   });
 });
 
-test.describe("ANA-06 ordinary employee boundary", () => {
-  test.use({ storageState: authStatePath("member") });
-  test("all management measures are denied even for an assigned employee", async ({
+test.describe("ANA-06 department boundary", () => {
+  test.use({ storageState: authStatePath("deptManager") });
+  test("own department only; other departments and employees are refused", async ({
     page,
   }) => {
-    let requests = 0;
+    test.setTimeout(90_000);
+    const api = await overview(page);
+    expect(api).toMatchObject({
+      scope: "department",
+      departmentId: fixture.departmentA,
+      counts: { total: 2, completed: 1, pending: 1, overdue: 1, percent: 50 },
+      months: [
+        {
+          month: "2001-09",
+          tasksCreated: 3,
+          tasksCompleted: 1,
+          eventsCreated: 0,
+          projectsCreated: null,
+          productionsCreated: 0,
+          campaignsCreated: 0,
+        },
+      ],
+    });
+    for (const [path, query] of [
+      ["overview", { ...analyticsPeriod, departmentId: fixture.departmentB }],
+      ["employees", { ...analyticsPeriod, employeeId: fixture.employeeId }],
+    ] as const)
+      expect((await page.request.get(endpoint(path, query))).status()).toBe(
+        403,
+      );
+    const other = await page.request.get(
+      endpoint("departments", {
+        ...analyticsPeriod,
+        departmentId: fixture.departmentB,
+      }),
+    );
+    expect(other.status()).toBe(200);
+    expect(((await other.json()) as { items: unknown[] }).items).toEqual([]);
+
+    await page.goto(`${SEPTEMBER}&department=${fixture.departmentB}`);
+    // No organization grant: the header filter is absent and the URL's
+    // department is ignored rather than requested.
+    await expect(
+      page.getByRole("combobox", { name: "Department" }),
+    ).toHaveCount(0);
+    await expectKpis(page, { total: 2, completed: 1, pending: 1, overdue: 1 });
+    await expect(
+      page.getByText(/One department only: Marketing/),
+    ).toBeVisible();
+    await expect(page.getByText("Projects created")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Employees" })).toHaveCount(
+      0,
+    );
+    const departments = deliveryTable(page, "department");
+    await expect(departments.getByRole("row")).toHaveCount(2);
+    await expectRow(
+      departments,
+      fixture.departmentA,
+      "1 of 2 tasks",
+      "50%",
+      1,
+      1,
+    );
+    const idField = page.getByRole("textbox", {
+      name: "Department ID (optional)",
+    });
+    await idField.fill(fixture.departmentB);
+    await idField.press("Enter");
+    await expect(
+      page.getByText(/No authorized departments match/),
+    ).toBeVisible();
+
+    // Membership changes are read from committed state, never stale claims.
+    await fixture.setManagerDepartment(fixture.departmentB);
+    try {
+      await page.goto(SEPTEMBER);
+      await expectKpis(page, {
+        total: 1,
+        completed: 1,
+        pending: 0,
+        overdue: 0,
+      });
+      await expectRow(
+        departments,
+        fixture.departmentB,
+        "1 of 1 tasks",
+        "100%",
+        0,
+        0,
+      );
+      await expect(deliveryRow(departments, fixture.departmentA)).toHaveCount(
+        0,
+      );
+      await fixture.setManagerDepartment(null);
+      expect(
+        (
+          await page.request.get(endpoint("overview", analyticsPeriod))
+        ).status(),
+      ).toBe(403);
+      await page.goto(SEPTEMBER);
+      await expect(
+        page.getByRole("alert").filter({ hasText: "do not have access" }),
+      ).toBeVisible();
+      await expect(kpis(page)).toHaveCount(0);
+    } finally {
+      await fixture.setManagerDepartment(fixture.departmentA);
+    }
+    await page.goto(SEPTEMBER);
+    await expectNoWcag22AaViolations(page, "ANA-06 department-scoped access");
+  });
+});
+
+test.describe("ANA-06 member boundary", () => {
+  test.use({ storageState: authStatePath("member") });
+  test("a member sees only their own assigned tasks; every wider read is refused", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const api = await overview(page);
+    expect(api).toMatchObject({
+      scope: "self",
+      departmentId: null,
+      counts: { total: 1, completed: 1, pending: 0, overdue: 0, percent: 100 },
+      months: [
+        {
+          month: "2001-09",
+          tasksCreated: 1,
+          tasksCompleted: 1,
+          eventsCreated: null,
+          projectsCreated: null,
+          productionsCreated: null,
+          campaignsCreated: null,
+        },
+      ],
+    });
+    const requested: string[] = [];
     page.on("request", (request) => {
-      if (request.url().includes("/api/v1/analytics/")) requests++;
+      if (request.url().includes("/api/v1/analytics/"))
+        requested.push(new URL(request.url()).pathname);
     });
     await page.goto("/");
+    await page
+      .getByRole("link", { name: "Analytics", exact: true })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/analytics/);
+    await page.goto(
+      `${SEPTEMBER}&view=employees&department=${fixture.departmentA}`,
+    );
+    await expectKpis(page, { total: 1, completed: 1, pending: 0, overdue: 0 });
+    await expect(page.getByText(/Your own assigned tasks only/)).toBeVisible();
+    const own = deliveryTable(page, "employee");
+    await expectRow(own, fixture.employeeId, "1 of 1 tasks", "100%", 0, 0);
+    await expect(deliveryRow(own, fixture.employeeId)).toContainText(
+      "You · Employee",
+    );
+    await expect(page.getByText("Events created")).toHaveCount(0);
+    await expect(page.getByRole("search")).toHaveCount(0);
     await expect(
-      page.getByRole("link", { name: "Analytics", exact: true }),
+      page.getByRole("combobox", { name: "Department" }),
     ).toHaveCount(0);
-    await page.goto(selection("employees", fixture.employeeId));
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Analytics access required" }),
-    ).toBeVisible();
-    expect(requests).toBe(0);
-    for (const path of [
-      "task-completion",
-      "departments",
-      "employees",
-      "events",
-      "campaigns",
-      "promotion",
-      "monthly-activity",
-    ]) {
-      const response = await page.request.get(
-        endpoint(path, {
-          ...analyticsPeriod,
-          ...(path === "promotion" ? { campaignId: fixture.promotion } : {}),
-        }),
-      );
-      expect(response.status()).toBe(403);
+    // Only the member's own overview was requested; the page never asks for
+    // tables or another department.
+    expect(new Set(requested)).toEqual(new Set(["/api/v1/analytics/overview"]));
+    for (const [path, query] of [
+      ["overview", { ...analyticsPeriod, departmentId: fixture.departmentA }],
+      ["task-completion", analyticsPeriod],
+      ["departments", analyticsPeriod],
+      ["employees", { ...analyticsPeriod, employeeId: fixture.employeeId }],
+      ["events", {}],
+      ["campaigns", {}],
+      ["promotion", { campaignId: fixture.promotion }],
+      ["monthly-activity", analyticsPeriod],
+    ] as const) {
+      const response = await page.request.get(endpoint(path, query));
+      expect(response.status(), path).toBe(403);
       expect(response.headers()["content-type"]).toContain(
         "application/problem+json",
       );
     }
+    await expectNoWcag22AaViolations(page, "ANA-06 member own view");
     await page.context().clearCookies();
     expect(
-      (
-        await page.request.get(endpoint("task-completion", analyticsPeriod))
-      ).status(),
+      (await page.request.get(endpoint("overview", analyticsPeriod))).status(),
     ).toBe(401);
-    await page.goto(selection("tasks"));
+    await page.goto(SEPTEMBER);
     await expect(page).toHaveURL(/\/login\?next=%2Fanalytics/);
   });
 });
@@ -800,25 +783,22 @@ test.describe("ANA-06 responsive and network release profiles", () => {
         uploadThroughput: profile.up / 8,
       });
       await page.goto("/analytics");
-      const tasksPanel = cardByTitle(page, "Task completion rate");
-      // Sanity-check real (not blank/placeholder) data without an extra
-      // interaction, which would pollute the INP sample measured below -
-      // the pinned panel's own default period need not match the fixture's
-      // fixed historical month for this performance-focused check.
       await expect(
-        page
-          .getByText("Eligible tasks", { exact: true })
-          .locator("..")
-          .locator("dd"),
+        kpis(page)
+          .locator("dt", { hasText: "Eligible tasks" })
+          .locator("xpath=..")
+          .locator("dd")
+          .first(),
       ).toHaveText(/^\d+$/);
-      // A keyboard interaction proves refresh remains operable under the profile.
-      await tasksPanel.getByRole("button", { name: "Refresh measure" }).focus();
+      // A keyboard interaction proves refresh stays operable under the profile.
+      const refreshed = page.waitForResponse(
+        (response) =>
+          response.url().includes("/analytics/overview") && response.ok(),
+      );
+      await page.getByRole("button", { name: "Refresh all" }).focus();
       await page.keyboard.press("Enter");
-      await expect(
-        tasksPanel.getByText(
-          "Task completion rate refreshed from authoritative data.",
-        ),
-      ).toBeVisible();
+      await refreshed;
+      await expect(page.getByText(/Refreshed \d{2}:\d{2} EAT/)).toBeVisible();
       const readings = await page.evaluate(
         () =>
           (
@@ -835,10 +815,8 @@ test.describe("ANA-06 responsive and network release profiles", () => {
             }
           ).anaReleaseMetrics,
       );
-      // Chromium Event Timing has a 16ms observation floor. No entries means <16ms,
-      // not an invented zero-duration interaction. This is a short-journey INP sample.
+      // Chromium Event Timing has a 16ms floor: no entries means <16ms.
       const inpUpperBound = Math.max(16, ...readings.interactions);
-      // Persist diagnostics even when a hard performance assertion fails.
       await testInfo.attach("analytics-mobile-profile", {
         body: JSON.stringify(
           {
@@ -874,13 +852,15 @@ test.describe("ANA-06 responsive and network release profiles", () => {
       await cdp.detach();
     });
   }
-  test("monthly tables reflow in light/dark and reduced-motion profiles", async ({
+
+  test("the page reflows in light/dark and reduced-motion profiles", async ({
     page,
   }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/analytics");
-    const monthlyPanel = cardByTitle(page, "Monthly activity");
+    await page.goto(SEPTEMBER);
+    await expectKpis(page, { total: 3, completed: 2, pending: 1, overdue: 1 });
+    await openExactValues(page);
     for (const [width, height] of [
       [360, 800],
       [768, 1024],
@@ -894,11 +874,14 @@ test.describe("ANA-06 responsive and network release profiles", () => {
             document.documentElement.classList.toggle("dark", enabled),
           dark,
         );
-        await expect(monthlyPanel.getByRole("table")).toBeVisible();
-        await expect(monthlyPanel.getByRole("figure")).toHaveCount(6);
-        // Name the elements that spill past the viewport outside any scroll
-        // container, so a failure says what overflows instead of just that
-        // something does.
+        await expect(
+          page.getByRole("table", { name: "Exact monthly values" }),
+        ).toBeVisible();
+        await expect(
+          page
+            .getByRole("list", { name: "Period totals by measure" })
+            .getByRole("listitem"),
+        ).toHaveCount(6);
         const offenders = await page.evaluate(() => {
           const limit = window.innerWidth;
           return Array.from(document.querySelectorAll("body *"))
@@ -930,26 +913,28 @@ test.describe("ANA-06 responsive and network release profiles", () => {
         ).toBe(true);
         await expectNoWcag22AaViolations(
           page,
-          `monthly ${width}px ${dark ? "dark" : "light"}`,
+          `analytics ${width}px ${dark ? "dark" : "light"}`,
         );
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({
           path: testInfo.outputPath(
-            `analytics-monthly-${width}-${dark ? "dark" : "light"}.png`,
+            `analytics-${width}-${dark ? "dark" : "light"}.png`,
           ),
           fullPage: true,
         });
       }
     }
-    // 720 CSS pixels models 200% desktop reflow, not manual browser/AT certification.
-    const tableRegion = page.getByRole("region", {
-      name: "Monthly activity — separate source counts table",
+    // 720 CSS pixels models 200% desktop reflow. The wide delivery table
+    // scrolls inside its own focusable region, by keyboard.
+    await page.setViewportSize({ width: 720, height: 900 });
+    const region = page.getByRole("region", {
+      name: "Delivery by department, scrollable",
     });
-    await tableRegion.focus();
-    await expect(tableRegion).toBeFocused();
+    await region.focus();
+    await expect(region).toBeFocused();
     await page.keyboard.press("ArrowRight");
     await expect
-      .poll(() => tableRegion.evaluate((element) => element.scrollLeft))
+      .poll(() => region.evaluate((element) => element.scrollLeft))
       .toBeGreaterThan(0);
   });
 });

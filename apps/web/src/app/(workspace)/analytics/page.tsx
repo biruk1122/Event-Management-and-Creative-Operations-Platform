@@ -2,57 +2,50 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import {
-  AnalyticsWorkspace,
-  AnalyticsScreen,
-  analyticsAbilities,
-} from "@/features/analytics";
+import { AnalyticsPage, analyticsAbilities } from "@/features/analytics";
 import { createServerApi } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Management analytics" };
 
-export default async function AnalyticsPage() {
+export default async function AnalyticsRoute() {
   const api = createServerApi({ cookie: (await cookies()).toString() });
   const { data, response } = await api.GET("/api/v1/auth/me/permissions", {
     cache: "no-store",
   });
   if (response.status === 401) redirect("/login?next=%2Fanalytics");
   if (!data) throw new Error("We could not check your permissions. Try again.");
-  const allowed = analyticsAbilities(data);
-  const departmentOnly =
-    !allowed.tasks && !allowed.employees && allowed.departments;
-  const departmentGrant = data.grants.some(
-    (grant) =>
-      grant.permissionKey === "analytics.department_performance.read" &&
-      ["ORGANIZATION", "MANAGEMENT"].includes(grant.scope),
-  );
+  const abilities = analyticsAbilities(data);
+  const holds = (key: string) =>
+    data.grants.some((grant) => grant.permissionKey === key);
   return (
-    <main className="@container mx-auto w-full max-w-352 min-w-0 px-5 py-8 sm:px-8">
-      <h1 className="text-3xl font-semibold tracking-tight">
-        Management analytics
-      </h1>
-      <p className="text-muted-foreground mt-1 text-sm">
-        Transparent work counts and delivery rates. No employee ranking or
-        inferred ROI.
-      </p>
-      <div className="mt-6">
-        {Object.values(allowed).some(Boolean) ? (
-          <Suspense
-            fallback={<p role="status">Loading analytics workspace…</p>}
-          >
-            <AnalyticsScreen />
-          </Suspense>
-        ) : (
-          <AnalyticsWorkspace
-            allowed={allowed}
-            scopeLabel={
-              departmentOnly && !departmentGrant
-                ? "Your current department only (no department means no rows)"
-                : "Per-measure server-authorized scope; department measures may be restricted to your current department"
-            }
+    <main className="@container w-full min-w-0">
+      {abilities.overview ? (
+        <Suspense
+          fallback={
+            <p role="status" className="mx-auto max-w-352 px-4 py-8 sm:px-8">
+              Loading analytics…
+            </p>
+          }
+        >
+          <AnalyticsPage
+            abilities={abilities}
+            userId={data.userId}
+            department={data.department ?? null}
+            canReadDepartments={holds("department.read")}
+            canReadPeople={holds("user.read")}
           />
-        )}
-      </div>
+        </Suspense>
+      ) : (
+        <section className="mx-auto max-w-352 px-4 py-8 sm:px-8">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Analytics access required
+          </h1>
+          <p role="alert" className="text-muted-foreground mt-2 text-sm">
+            You do not have access to analytics. Ask an administrator if you
+            need it.
+          </p>
+        </section>
+      )}
     </main>
   );
 }

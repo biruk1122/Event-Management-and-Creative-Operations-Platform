@@ -89,6 +89,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/analytics/overview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Task KPIs and monthly activity (EAT), limited to the caller's organization, department or own tasks */
+    get: operations["Analytics_overview_v1"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/analytics/promotion": {
     parameters: {
       query?: never;
@@ -5216,6 +5233,47 @@ export interface components {
         | "WORKSPACE"
         | "SELF"
         | "MANAGEMENT";
+    };
+    AnalyticsOverviewMonth: {
+      campaignsCreated: number | null;
+      eventsCreated: number | null;
+      /** @example 2026-09 */
+      month: string;
+      productionsCreated: number | null;
+      projectsCreated: number | null;
+      tasksCompleted: number;
+      tasksCreated: number;
+    };
+    AnalyticsOverviewResponse: {
+      /**
+       * Format: date-time
+       * @description Server refresh time, not a historical snapshot guarantee.
+       */
+      asOf: string;
+      /** @description Tasks created in the period (cancelled excluded), now. */
+      counts: components["schemas"]["AnalyticsWorkCounts"];
+      /**
+       * Format: uuid
+       * @description The department a department-scoped read covers.
+       */
+      departmentId: string | null;
+      /**
+       * @description Composed source reads may observe separate commits.
+       * @enum {string}
+       */
+      freshness: "live-current-state";
+      /** Format: date */
+      from: string;
+      months: components["schemas"]["AnalyticsOverviewMonth"][];
+      /**
+       * @description What the server limited this read to: every department, the caller's own department, or the caller's own assigned tasks.
+       * @enum {string}
+       */
+      scope: "organization" | "department" | "self";
+      /** @enum {string} */
+      timeZone: "UTC" | "Africa/Addis_Ababa";
+      /** Format: date */
+      toExclusive: string;
     };
     AnalyticsWorkCounts: {
       completed: number;
@@ -11228,6 +11286,8 @@ export interface operations {
         from: string;
         /** @description Exclusive UTC date, at most 366 days after from. */
         toExclusive: string;
+        /** @description Calendar zone the dates (and monthly buckets) are read in; UTC when omitted. */
+        timeZone?: "UTC" | "Africa/Addis_Ababa";
         page?: number;
         pageSize?: number;
         departmentId?: string;
@@ -11287,6 +11347,8 @@ export interface operations {
         from: string;
         /** @description Exclusive UTC date, at most 366 days after from. */
         toExclusive: string;
+        /** @description Calendar zone the dates (and monthly buckets) are read in; UTC when omitted. */
+        timeZone?: "UTC" | "Africa/Addis_Ababa";
         page?: number;
         pageSize?: number;
         employeeId?: string;
@@ -11401,6 +11463,8 @@ export interface operations {
         from: string;
         /** @description Exclusive UTC date, at most 366 days after from. */
         toExclusive: string;
+        /** @description Calendar zone the dates (and monthly buckets) are read in; UTC when omitted. */
+        timeZone?: "UTC" | "Africa/Addis_Ababa";
       };
       header?: never;
       path?: never;
@@ -11414,6 +11478,66 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MonthlyAnalyticsResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  Analytics_overview_v1: {
+    parameters: {
+      query: {
+        /** @description Inclusive UTC date (YYYY-MM-DD). */
+        from: string;
+        /** @description Exclusive UTC date, at most 366 days after from. */
+        toExclusive: string;
+        /** @description Calendar zone the dates (and monthly buckets) are read in; UTC when omitted. */
+        timeZone?: "UTC" | "Africa/Addis_Ababa";
+        /** @description Narrows an organization-wide overview to one department. Callers limited to their own department may pass only that department; members may not pass it. */
+        departmentId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AnalyticsOverviewResponse"];
         };
       };
       400: {
@@ -11519,6 +11643,8 @@ export interface operations {
         from: string;
         /** @description Exclusive UTC date, at most 366 days after from. */
         toExclusive: string;
+        /** @description Calendar zone the dates (and monthly buckets) are read in; UTC when omitted. */
+        timeZone?: "UTC" | "Africa/Addis_Ababa";
       };
       header?: never;
       path?: never;
