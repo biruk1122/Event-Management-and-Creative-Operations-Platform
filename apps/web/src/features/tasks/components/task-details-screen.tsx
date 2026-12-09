@@ -897,10 +897,13 @@ function ProgressRing({ percent }: { percent: number | null }) {
   const value = percent ?? 0;
   return (
     <svg
-      role="img"
-      aria-label={
-        percent === null ? "Progress not tracked" : `${percent}% complete`
-      }
+      role="progressbar"
+      aria-label="Task progress"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      {...(percent === null
+        ? { "aria-valuetext": "Not tracked" }
+        : { "aria-valuenow": percent })}
       width="44"
       height="44"
       viewBox="0 0 44 44"

@@ -34,7 +34,9 @@ test.describe("Task details page — end to end", () => {
     expect(task.identifier).toMatch(/^TSK-\d{3,}$/);
 
     // The title in the list is a link to the details page, not a popup.
-    await page.goto("/tasks");
+    // Search for it: the list sorts by deadline and pages at 20, so a new
+    // undated task is not on the first page once the suite has run a while.
+    await page.goto(`/tasks?q=${encodeURIComponent(title)}`);
     await page.getByRole("link", { name: title, exact: true }).first().click();
     await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}$`));
     await expect(

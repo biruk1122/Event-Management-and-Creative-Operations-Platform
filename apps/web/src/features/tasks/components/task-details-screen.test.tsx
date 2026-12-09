@@ -475,6 +475,16 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("exposes the task's progress as a progress bar", async () => {
+    givenAccess(...SA);
+    renderDetails(taskWith({ progress: 40 }));
+    const bar = await screen.findByRole("progressbar", {
+      name: "Task progress",
+    });
+    expect(bar).toHaveAttribute("aria-valuenow", "40");
+    expect(screen.getByText("40% complete")).toBeVisible();
+  });
+
   it("starts the task and unblocks a blocked task through the transition endpoint", async () => {
     vi.mocked(gateway.transitionTask).mockResolvedValue(taskWith());
     givenAccess(...SA);
