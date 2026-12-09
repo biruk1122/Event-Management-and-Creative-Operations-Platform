@@ -1,4 +1,6 @@
-import { z } from "zod";
+// `zod/mini` keeps the same validation as `zod` at a fraction of the size
+// (full `zod` here added ~70 KiB to the client bundle).
+import * as z from "zod/mini";
 
 import { TASK_TYPES, type TaskPriority, type TaskType } from "./tasks-types";
 
@@ -23,11 +25,11 @@ const draftSchema = z.object({
     relatedEventId: z.string(),
     relatedCampaignId: z.string(),
     dueAt: z.string(),
-    reportToId: z.string().optional(),
+    reportToId: z.optional(z.string()),
     checklistItems: z.array(z.string()),
   }),
   checklistDraft: z.string(),
-  attachmentCount: z.number().int().min(0),
+  attachmentCount: z.int().check(z.minimum(0)),
   savedAt: z.string(),
 });
 
