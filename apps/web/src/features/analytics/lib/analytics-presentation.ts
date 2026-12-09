@@ -1,108 +1,81 @@
 import type { components } from "@event-platform/api-client";
 
 type Schemas = components["schemas"];
-export const MEASURES = {
-  tasks: "Task completion",
-  departments: "Department performance",
-  employees: "Employee performance",
-  events: "Event progress",
-  campaigns: "Marketing campaign progress",
-  promotion: "Promotion performance",
-  monthly: "Monthly activity",
-} as const;
-export type Measure = keyof typeof MEASURES;
+export type Overview = Schemas["AnalyticsOverviewResponse"];
+export type OverviewMonth = Schemas["AnalyticsOverviewMonth"];
+export type WorkPage = Schemas["WorkAnalyticsPageResponse"];
+export type WorkCounts = Schemas["AnalyticsWorkCounts"];
+/** Kept for the shared chart kit, which the promotion workspace also uses. */
 export interface Responses {
-  tasks: Schemas["TaskAnalyticsResponse"];
-  departments: Schemas["WorkAnalyticsPageResponse"];
-  employees: Schemas["WorkAnalyticsPageResponse"];
-  events: Schemas["ProgressAnalyticsPageResponse"];
-  campaigns: Schemas["ProgressAnalyticsPageResponse"];
-  promotion: Schemas["PromotionAnalyticsResponse"];
   monthly: Schemas["MonthlyAnalyticsResponse"];
 }
-export type Panel<T> =
-  | { state: "ready"; data: T }
-  | {
-      state: "loading" | "error" | "denied" | "unavailable" | "input";
-      message?: string;
-    };
-export type Panels = { [K in Measure]?: Panel<Responses[K]> };
-export interface AnalyticsFilters {
-  from: string;
-  toExclusive: string;
-  subjectId: string;
-  pageSize: number;
-}
-export const EMPTY_FILTERS: AnalyticsFilters = {
-  from: "",
-  toExclusive: "",
-  subjectId: "",
-  pageSize: 25,
-};
 
+/**
+ * What the Analytics page may show, read from the caller's grants. The server
+ * enforces every read again; this only decides which sections to request.
+ *
+ * - `overview`: KPIs and monthly activity. The server picks the scope: the
+ *   organization (management grant), the caller's department (department
+ *   grant) or the caller's own assigned tasks (task read only).
+ * - `organization`: the overview covers every department, so it can be
+ *   narrowed to one department.
+ * - `departments` / `employees`: the delivery tables.
+ */
 export function analyticsAbilities(access: Schemas["CurrentAccessResponse"]) {
-  const has = (key: string, department = false) =>
+  const has = (key: string, scopes?: readonly string[]) =>
     access.grants.some(
       (grant) =>
         grant.permissionKey === key &&
-        (["ORGANIZATION", "MANAGEMENT"].includes(grant.scope) ||
-          (department && grant.scope === "DEPARTMENT")),
+        (!scopes || scopes.includes(grant.scope)),
     );
-  const management = has("analytics.management.read");
+  const wide = ["ORGANIZATION", "MANAGEMENT"] as const;
+  const organization = has("analytics.management.read", wide);
+  const departments = has("analytics.department_performance.read", [
+    ...wide,
+    "DEPARTMENT",
+  ]);
   return {
-    tasks: management,
-    events: management,
-    campaigns: management,
-    promotion: management,
-    monthly: management,
-    departments: has("analytics.department_performance.read", true),
-    employees: has("analytics.employee_performance.read"),
+    overview: organization || departments || has("task.read"),
+    organization,
+    departments,
+    employees: has("analytics.employee_performance.read", wide),
+  };
+}
+export type AnalyticsAbilities = ReturnType<typeof analyticsAbilities>;
+
+export const rateLabel = (value: number | null) =>
+  value === null ? "No eligible work" : `${value}%`;
+
+/** A one-decimal completion rate from exact counts ("79.3%"), or an em dash
+ * when there is no eligible work. */
+export function preciseRate(counts: Pick<WorkCounts, "completed" | "total">) {
+  if (!counts.total) return "—";
+  return `${((counts.completed / counts.total) * 100).toFixed(1)}%`;
+}
+
+/** The ID chip text and short form used in the delivery table. */
+export function idParts(id: string) {
+  return {
+    mono: id.slice(-2).toUpperCase(),
+    short: `${id.slice(0, 13)}…${id.slice(-6)}`,
   };
 }
 
-export function needsPeriod(measure: Measure) {
-  return ["tasks", "departments", "employees", "monthly"].includes(measure);
-}
-export function isPaged(measure: Measure) {
-  return ["departments", "employees", "events", "campaigns"].includes(measure);
-}
-export function filterError(measure: Measure, filters: AnalyticsFilters) {
-  if (needsPeriod(measure)) {
-    const validDate = (value: string) =>
-      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      Number.isFinite(Date.parse(value)) &&
-      new Date(value).toISOString().slice(0, 10) === value;
-    if (!validDate(filters.from) || !validDate(filters.toExclusive))
-      return "Enter two valid UTC dates.";
-    const days =
-      (Date.parse(filters.toExclusive) - Date.parse(filters.from)) / 86_400_000;
-    if (days <= 0) return "End (exclusive) must be after start.";
-    if (measure === "monthly") {
-      const start = new Date(filters.from),
-        end = new Date(filters.toExclusive);
-      const months =
-        (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
-        end.getUTCMonth() -
-        start.getUTCMonth();
-      if (start.getUTCDate() !== 1 || end.getUTCDate() !== 1 || months > 12)
-        return "Choose first-of-month boundaries spanning 1 to 12 months.";
-    } else if (days > 366)
-      return "Choose a creation period of at most 366 days.";
+/**
+ * The monthly chart's y axis: four gridlines (0 and three steps). The step is
+ * the smallest "nice" value (1, 2, 2.5, 3, 4 or 5 × 10ⁿ) whose third multiple
+ * covers the largest bar, so the tallest bar never leaves the plot.
+ */
+export function chartScale(max: number) {
+  let step = 1;
+  if (max > 3) {
+    const raw = max / 3;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    step =
+      [1, 2, 2.5, 3, 4, 5, 10].map((n) => n * power).find((n) => n >= raw) ??
+      10 * power;
+    // Whole-number ticks only: counts are integers.
+    step = Math.ceil(step);
   }
-  if (measure === "promotion" && !filters.subjectId)
-    return "Enter a promotion campaign ID.";
-  if (
-    measure !== "tasks" &&
-    measure !== "monthly" &&
-    filters.subjectId &&
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      filters.subjectId,
-    )
-  )
-    return "Enter a valid subject UUID.";
-  if (isPaged(measure) && ![25, 50, 100].includes(filters.pageSize))
-    return "Choose 25, 50, or 100 rows per page.";
-  return null;
+  return { top: step * 3, ticks: [step * 3, step * 2, step, 0] };
 }
-export const rateLabel = (value: number | null) =>
-  value === null ? "No eligible work" : `${value}%`;

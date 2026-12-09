@@ -61,7 +61,7 @@ describe("shell destinations", () => {
       "/workspaces",
     ]);
   });
-  it("offers personal work without management navigation", () => {
+  it("offers personal work, with Analytics for the member's own tasks", () => {
     const items = destinations(
       access(
         [
@@ -76,6 +76,8 @@ describe("shell destinations", () => {
     expect(items.map((i) => i.label)).toEqual([
       "Dashboard",
       "Reports",
+      // Task access opens the member's own-task analytics view.
+      "Analytics",
       "Tasks",
       "Shared with Me",
       "Direct messages",
@@ -87,6 +89,17 @@ describe("shell destinations", () => {
       "Calendar",
       "Discuss",
     ]);
+  });
+  it("hides Analytics without task or analytics access", () => {
+    const items = destinations(
+      access(
+        ["dashboard.read", "calendar.read"].map((permissionKey) => ({
+          permissionKey,
+          scope: "SELF",
+        })),
+      ),
+    );
+    expect(items.map((i) => i.label)).not.toContain("Analytics");
   });
   it("uses channel-only Discuss access without linking denied direct messages", () => {
     const items = destinations(

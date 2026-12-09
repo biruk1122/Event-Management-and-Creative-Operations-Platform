@@ -39,6 +39,116 @@
         "required": ["permissionKey", "scope"],
         "type": "object"
       },
+      "AnalyticsOverviewMonth": {
+        "properties": {
+          "campaignsCreated": {
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "eventsCreated": {
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "month": {
+            "example": "2026-09",
+            "type": "string"
+          },
+          "productionsCreated": {
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "projectsCreated": {
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "tasksCompleted": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "tasksCreated": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "month",
+          "tasksCreated",
+          "tasksCompleted",
+          "eventsCreated",
+          "projectsCreated",
+          "productionsCreated",
+          "campaignsCreated"
+        ],
+        "type": "object"
+      },
+      "AnalyticsOverviewResponse": {
+        "properties": {
+          "asOf": {
+            "description": "Server refresh time, not a historical snapshot guarantee.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "counts": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AnalyticsWorkCounts"
+              }
+            ],
+            "description": "Tasks created in the period (cancelled excluded), now."
+          },
+          "departmentId": {
+            "description": "The department a department-scoped read covers.",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "freshness": {
+            "description": "Composed source reads may observe separate commits.",
+            "enum": ["live-current-state"],
+            "type": "string"
+          },
+          "from": {
+            "format": "date",
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsOverviewMonth"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "scope": {
+            "description": "What the server limited this read to: every department, the caller's own department, or the caller's own assigned tasks.",
+            "enum": ["organization", "department", "self"],
+            "type": "string"
+          },
+          "timeZone": {
+            "enum": ["UTC", "Africa/Addis_Ababa"],
+            "type": "string"
+          },
+          "toExclusive": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "freshness",
+          "scope",
+          "departmentId",
+          "timeZone",
+          "from",
+          "toExclusive",
+          "counts",
+          "months"
+        ],
+        "type": "object"
+      },
       "AnalyticsWorkCounts": {
         "properties": {
           "completed": {
@@ -14800,6 +14910,17 @@
             }
           },
           {
+            "description": "Calendar zone the dates (and monthly buckets) are read in; UTC when omitted.",
+            "in": "query",
+            "name": "timeZone",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "enum": ["UTC", "Africa/Addis_Ababa"],
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "page",
             "required": false,
@@ -14913,6 +15034,17 @@
             "required": true,
             "schema": {
               "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Calendar zone the dates (and monthly buckets) are read in; UTC when omitted.",
+            "in": "query",
+            "name": "timeZone",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "enum": ["UTC", "Africa/Addis_Ababa"],
               "type": "string"
             }
           },
@@ -15129,6 +15261,17 @@
               "format": "date",
               "type": "string"
             }
+          },
+          {
+            "description": "Calendar zone the dates (and monthly buckets) are read in; UTC when omitted.",
+            "in": "query",
+            "name": "timeZone",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "enum": ["UTC", "Africa/Addis_Ababa"],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15189,6 +15332,113 @@
           }
         ],
         "summary": "Up to twelve UTC monthly creation buckets and task-completion throughput",
+        "tags": ["Analytics"]
+      }
+    },
+    "/api/v1/analytics/overview": {
+      "get": {
+        "operationId": "Analytics_overview_v1",
+        "parameters": [
+          {
+            "description": "Inclusive UTC date (YYYY-MM-DD).",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive UTC date, at most 366 days after from.",
+            "in": "query",
+            "name": "toExclusive",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Calendar zone the dates (and monthly buckets) are read in; UTC when omitted.",
+            "in": "query",
+            "name": "timeZone",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "enum": ["UTC", "Africa/Addis_Ababa"],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Narrows an organization-wide overview to one department. Callers limited to their own department may pass only that department; members may not pass it.",
+            "in": "query",
+            "name": "departmentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsOverviewResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access_token": []
+          }
+        ],
+        "summary": "Task KPIs and monthly activity (EAT), limited to the caller's organization, department or own tasks",
         "tags": ["Analytics"]
       }
     },
@@ -15299,6 +15549,17 @@
             "required": true,
             "schema": {
               "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Calendar zone the dates (and monthly buckets) are read in; UTC when omitted.",
+            "in": "query",
+            "name": "timeZone",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "enum": ["UTC", "Africa/Addis_Ababa"],
               "type": "string"
             }
           }

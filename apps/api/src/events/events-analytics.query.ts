@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service.js";
 import {
   creationCounts,
+  departmentScope,
   idPage,
   type Identity,
   type ReadPage,
@@ -21,7 +22,13 @@ export class EventsAnalyticsQuery {
       page,
     );
   }
-  creation(period: ReadPeriod) {
-    return creationCounts(this.db, Prisma.sql`events`, period);
+  /** Every row, or only one department's when `departmentId` is given. */
+  creation(period: ReadPeriod, departmentId?: string) {
+    return creationCounts(
+      this.db,
+      Prisma.sql`events`,
+      period,
+      departmentId ? departmentScope(departmentId) : undefined,
+    );
   }
 }

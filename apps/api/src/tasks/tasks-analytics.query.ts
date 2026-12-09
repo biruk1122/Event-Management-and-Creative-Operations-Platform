@@ -13,6 +13,25 @@ import { Prisma } from "../generated/prisma/client.js";
 const COUNTS = Prisma.sql`count(*)::int AS total,
   count(*) FILTER (WHERE t.status = 'COMPLETED')::int AS completed,
   count(*) FILTER (WHERE t.status <> 'COMPLETED')::int AS pending`;
+/** Whose tasks an analytics read covers: everyone's, one department's (by
+ * the task's owning department), or one person's (by explicit assignment). */
+export type TaskReadScope =
+  | { kind: "organization" }
+  | { kind: "department"; departmentId: string }
+  | { kind: "assignee"; userId: string };
+
+/** The predicate for `tasks` rows (unaliased) in a scope. */
+function taskRows(scope: TaskReadScope): Prisma.Sql {
+  switch (scope.kind) {
+    case "organization":
+      return Prisma.sql`true`;
+    case "department":
+      return Prisma.sql`tasks.department_id = ${scope.departmentId}::uuid`;
+    case "assignee":
+      return Prisma.sql`EXISTS (SELECT 1 FROM task_assignments a WHERE a.task_id = tasks.id AND a.user_id = ${scope.userId}::uuid)`;
+  }
+}
+
 const EMPTY: WorkCounts = {
   total: 0,
   completed: 0,
@@ -60,6 +79,25 @@ export class TasksAnalyticsQuery {
       (id) => rows.find((row) => row.id === id) ?? { id, ...EMPTY },
     );
   }
+  /** Current counts for the creation cohort, within one scope. */
+  async scoped(
+    scope: TaskReadScope,
+    period: ReadPeriod,
+    asOf: Date,
+  ): Promise<WorkCounts> {
+    if (scope.kind === "organization") return this.organization(period, asOf);
+    const [row] =
+      scope.kind === "department"
+        ? await this.departments([scope.departmentId], period, asOf)
+        : await this.employees([scope.userId], period, asOf);
+    return {
+      total: row!.total,
+      completed: row!.completed,
+      pending: row!.pending,
+      overdue: row!.overdue,
+      percent: row!.percent,
+    };
+  }
   async workspaceProgress(
     ids: string[],
   ): Promise<Array<ProgressCounts & { id: string }>> {
@@ -81,14 +119,24 @@ export class TasksAnalyticsQuery {
         },
     );
   }
-  creation(period: ReadPeriod) {
-    return creationCounts(this.db, Prisma.sql`tasks`, period);
+  creation(
+    period: ReadPeriod,
+    scope: TaskReadScope = { kind: "organization" },
+  ) {
+    return creationCounts(this.db, Prisma.sql`tasks`, period, taskRows(scope));
   }
-  completions(period: ReadPeriod): Promise<MonthlyCount[]> {
+  completions(
+    period: ReadPeriod,
+    scope: TaskReadScope = { kind: "organization" },
+  ): Promise<MonthlyCount[]> {
+    const scoped =
+      scope.kind === "organization"
+        ? Prisma.sql`true`
+        : Prisma.sql`task_id IN (SELECT tasks.id FROM tasks WHERE ${taskRows(scope)})`;
     return this.db.readModel<MonthlyCount>(Prisma.sql`
       SELECT to_char(date_trunc('month', occurred_at AT TIME ZONE ${period.zone ?? "UTC"}), 'YYYY-MM') AS month,
         count(DISTINCT task_id)::int AS total FROM task_activities
       WHERE occurred_at >= ${period.from} AND occurred_at < ${period.toExclusive}
-        AND type = 'STATUS_CHANGED' AND details ->> 'to' = 'COMPLETED' GROUP BY 1 ORDER BY 1`);
+        AND type = 'STATUS_CHANGED' AND details ->> 'to' = 'COMPLETED' AND ${scoped} GROUP BY 1 ORDER BY 1`);
   }
 }

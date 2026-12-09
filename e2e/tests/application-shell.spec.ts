@@ -42,9 +42,10 @@ for (const role of [
         primary.getByRole("link", { name: "Users", exact: true }),
       ).toHaveCount(canReadUsers ? 1 : 0);
       if (role === "member") {
+        // Task access opens Analytics for the member's own tasks.
         await expect(
           primary.getByRole("link", { name: "Analytics", exact: true }),
-        ).toHaveCount(0);
+        ).toBeVisible();
       }
       if (role === "talentManager")
         await expect(
@@ -72,14 +73,11 @@ for (const role of [
       if (role === "member") {
         await page.goto("/analytics");
         await expect(
-          page.getByRole("heading", {
-            name: "Analytics access required",
-            exact: true,
-          }),
+          page.getByText(/Your own assigned tasks only/),
         ).toBeVisible();
         await expect(
           primary.getByRole("link", { name: "Analytics", exact: true }),
-        ).toHaveCount(0);
+        ).toBeVisible();
       }
     });
   });
