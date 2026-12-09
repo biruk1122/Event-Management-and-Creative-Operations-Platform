@@ -146,16 +146,19 @@ for (const key of ["superAdmin", "member"]) {
       ).toHaveCount(
         grants.some((g) => g.permissionKey === "report.read") ? 1 : 0,
       );
+      // Mirrors `analyticsAbilities`: an organization-wide analytics grant,
+      // a department analytics grant, or task access (a member's own-task
+      // view) opens Analytics.
       const analyticsAllowed = grants.some(
         (grant) =>
-          [
+          grant.permissionKey === "task.read" ||
+          ([
             "analytics.management.read",
             "analytics.employee_performance.read",
-            "analytics.department_performance.read",
           ].includes(grant.permissionKey) &&
-          (["ORGANIZATION", "MANAGEMENT"].includes(grant.scope) ||
-            (grant.permissionKey === "analytics.department_performance.read" &&
-              grant.scope === "DEPARTMENT")),
+            ["ORGANIZATION", "MANAGEMENT"].includes(grant.scope)) ||
+          (grant.permissionKey === "analytics.department_performance.read" &&
+            ["ORGANIZATION", "MANAGEMENT", "DEPARTMENT"].includes(grant.scope)),
       );
       await expect(
         nav.getByRole("link", { name: "Analytics", exact: true }),
