@@ -139,16 +139,63 @@ describe("ReportsWorkspace", () => {
     expect(within(dialog).getByLabelText("Problems encountered")).toHaveValue(
       "Unsaved narrative",
     );
-    // Escape asks before unsaved work is thrown away.
+    // Escape and a click outside never throw unsaved work away: the modal
+    // stays open, shakes and says why.
     await user.keyboard("{Escape}");
     expect(dialog).toBeInTheDocument();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Keep editing" }),
+    expect(
+      within(dialog).getByText(
+        "You have unsaved changes. Save the draft, or cancel to discard them.",
+      ),
+    ).toHaveAttribute("role", "status");
+    const overlay = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"]',
     );
+    expect(overlay).not.toBeNull();
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(overlay!);
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Title")).toHaveValue("Keep my draft");
+    // Cancel is the explicit discard.
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New report" })).toHaveFocus();
+  });
+  it("does not offer consolidation when creating a report", async () => {
+    const user = userEvent.setup();
+    render(
+      <ReportsWorkspace
+        {...base}
+        canCreate
+        canConsolidate
+        consolidatable={[
+          { id: "r-1", title: "Production weekly", authorName: "Maya Chen" },
+        ]}
+        onSaveDraft={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "New report" }));
+    const dialog = screen.getByRole("dialog", { name: "New report draft" });
+    expect(within(dialog).getByText("Your work narrative")).toBeVisible();
+    expect(
+      within(dialog).queryByText("Consolidate department reports"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("checkbox", { name: /Production weekly/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("closes the untouched New report modal on a click outside", async () => {
+    const user = userEvent.setup();
+    render(<ReportsWorkspace {...base} canCreate onSaveDraft={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "New report" }));
+    expect(
+      screen.getByRole("dialog", { name: "New report draft" }),
+    ).toBeInTheDocument();
+    const overlay = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"]',
+    );
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(overlay!);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   it("shows honest loading, denied, unavailable, and retry states", async () => {
     const onRetry = vi.fn();

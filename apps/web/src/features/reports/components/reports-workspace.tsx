@@ -36,10 +36,10 @@ import {
 } from "../lib/reports-dashboard";
 import {
   ReportDraftForm,
+  reportDraftDialogClassName,
   type ReportDraftFormHandle,
   type WorkspaceChoice,
 } from "./report-draft-form";
-import draftStyles from "./report-draft-form.module.css";
 import {
   Categories,
   cx,
@@ -791,17 +791,18 @@ export function ReportsWorkspace({
       >
         <DialogContent
           showCloseButton={false}
-          className={cx(draftStyles.root, draftStyles.dialog)}
+          className={reportDraftDialogClassName}
           // Unsaved work is never lost to a stray click or Escape: the form
-          // asks before it closes.
+          // stays open and shakes; it closes at once when nothing changed.
           onEscapeKeyDown={(event) => {
             event.preventDefault();
             draftRef.current?.requestClose();
           }}
-          onInteractOutside={(event) => {
+          onPointerDownOutside={(event) => {
             event.preventDefault();
             draftRef.current?.requestClose();
           }}
+          onFocusOutside={(event) => event.preventDefault()}
           // Focus goes back to New report, or to the saved draft's detail.
           onCloseAutoFocus={(event) => event.preventDefault()}
         >
@@ -820,8 +821,12 @@ export function ReportsWorkspace({
                   ? notice.message
                   : null
               }
+              // A new report doesn't offer consolidation; an existing draft
+              // that can consolidate still does when it is edited.
               consolidation={
-                canConsolidate ? { reports: consolidatable } : undefined
+                canConsolidate && editing !== "new"
+                  ? { reports: consolidatable }
+                  : undefined
               }
               onCancel={closeEditor}
               onSave={(values, files) => {
