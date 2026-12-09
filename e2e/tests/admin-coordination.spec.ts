@@ -4,6 +4,7 @@ import { expect, request, test, type Page } from "@playwright/test";
 
 import { authStatePath, signInThroughUi } from "../fixtures/auth.js";
 import { apiBaseUrl } from "../fixtures/environment.js";
+import { openTaskFromList } from "../fixtures/tasks.js";
 import { departmentIdFor } from "../fixtures/test-data.js";
 import { TEST_USER_PASSWORD } from "../fixtures/test-users.js";
 
@@ -79,16 +80,13 @@ test.describe("Admin coordination - end to end", () => {
         // The person who assigns it is the default reporting recipient.
         expect(taskBody.reportTo).not.toBeNull();
 
-        // The Admin sees it - across departments - with "Reports to" naming them.
-        await page.goto("/tasks");
-        await page.getByRole("button", { name: title }).first().click();
-        const detail = page.getByRole("dialog");
-        await expect(
-          detail.getByRole("heading", { name: title }),
-        ).toBeVisible();
-        await expect(detail.getByText("Reports to")).toBeVisible();
-        await expect(detail.getByText(/\(you\)/)).toBeVisible();
-        await page.keyboard.press("Escape");
+        // The Admin sees it - across departments - and is its reviewer.
+        const me = (await (
+          await page.request.get(`${apiBaseUrl}/api/v1/auth/me`)
+        ).json()) as { id: string };
+        expect(taskBody.reportTo?.id).toBe(me.id);
+        await openTaskFromList(page, title);
+        await expect(page.getByText("Reviewer", { exact: true })).toBeVisible();
 
         // The member does the work and submits it for review.
         const memberContext = await browser.newContext();
@@ -119,19 +117,16 @@ test.describe("Admin coordination - end to end", () => {
 
         // The Admin (the recipient) reviews and approves it.
         await page.reload();
-        await page.getByRole("button", { name: title }).first().click();
-        const reviewDetail = page.getByRole("dialog");
         await expect(
-          reviewDetail.getByRole("button", { name: "Approve" }),
+          page.getByRole("button", { name: "Approve" }),
         ).toBeVisible();
-        await reviewDetail.getByRole("button", { name: "Approve" }).click();
+        await page.getByRole("button", { name: "Approve" }).click();
         await expect(
-          reviewDetail.getByText("Completed", { exact: true }),
+          page.getByText("Completed", { exact: true }).first(),
         ).toBeVisible();
         expect(memberName).toContain(suffix);
 
         // Admin is a coordinator, not a user administrator.
-        await page.keyboard.press("Escape");
         await page.goto("/dashboard");
         await expect(
           page.getByRole("link", { name: "Users", exact: true }),

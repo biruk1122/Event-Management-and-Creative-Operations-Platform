@@ -34,6 +34,7 @@ import {
   TaskSort,
   type ListTasksQueryDto,
 } from "./dto/list-tasks-query.dto.js";
+import type { TaskSummaryQueryDto } from "./dto/task-summary-query.dto.js";
 import type { ChangeTaskReviewerDto } from "./dto/change-task-reviewer.dto.js";
 import type { ReviewTaskDto } from "./dto/review-task.dto.js";
 
@@ -50,6 +51,7 @@ import type {
   TaskChecklistItemResponse,
   TaskCommentResponse,
   TaskResponse,
+  TaskSummaryResponse,
 } from "./tasks.contracts.js";
 import {
   taskAssigneeNotAssigned,
@@ -95,6 +97,37 @@ import {
 type ReviewerBase = Omit<ReviewerCandidate, "isAssignee">;
 
 /** Checklist changes are closed while work is awaiting, or past, review. */
+function listSort(
+  sort: TaskSort | undefined,
+): "updated" | "due" | "start" | "priority" | "created" {
+  switch (sort) {
+    case TaskSort.DUE_AT:
+      return "due";
+    case TaskSort.START_AT:
+      return "start";
+    case TaskSort.PRIORITY:
+      return "priority";
+    case TaskSort.CREATED:
+      return "created";
+    default:
+      return "updated";
+  }
+}
+
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+/** The start of next Monday in East Africa Time (UTC+3, no DST), as UTC. */
+export function endOfEatWeek(now: Date): Date {
+  const local = new Date(now.getTime() + EAT_OFFSET_MS);
+  const daysToMonday = (8 - local.getUTCDay()) % 7 || 7;
+  const monday = Date.UTC(
+    local.getUTCFullYear(),
+    local.getUTCMonth(),
+    local.getUTCDate() + daysToMonday,
+  );
+  return new Date(monday - EAT_OFFSET_MS);
+}
+
 function assertChecklistOpen(task: TaskRecord): void {
   if (
     task.status === TaskStatus.UNDER_REVIEW ||
@@ -395,12 +428,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       ...(query.needsAttention !== undefined
         ? { needsAttention: query.needsAttention }
         : {}),
-      sort:
-        query.sort === TaskSort.DUE_AT
-          ? "due"
-          : query.sort === TaskSort.START_AT
-            ? "start"
-            : "updated",
+      sort: listSort(query.sort),
       page: query.page,
       pageSize: query.pageSize,
     });
@@ -410,6 +438,26 @@ export class TasksService implements AuditWorkspaceContextResolver {
       pageSize: query.pageSize,
       total,
     };
+  }
+
+  /**
+   * Overview counts for the task list, under the same visibility as `list`.
+   * "This week" ends at the start of next Monday, East Africa Time (UTC+3,
+   * no daylight saving), the organization's working calendar.
+   */
+  async summary(
+    actingUserId: string,
+    query: TaskSummaryQueryDto,
+  ): Promise<TaskSummaryResponse> {
+    const visibility = await this.visibilityFor(actingUserId, "task.read");
+    const now = new Date();
+    return this.repository.summary({
+      visibility,
+      ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+      ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+      now,
+      weekEnd: endOfEatWeek(now),
+    });
   }
 
   /**
@@ -448,12 +496,7 @@ export class TasksService implements AuditWorkspaceContextResolver {
       ...(query.needsAttention !== undefined
         ? { needsAttention: query.needsAttention }
         : {}),
-      sort:
-        query.sort === TaskSort.DUE_AT
-          ? ("due" as const)
-          : query.sort === TaskSort.START_AT
-            ? ("start" as const)
-            : ("updated" as const),
+      sort: listSort(query.sort),
     };
     for (let page = 1; ; page++) {
       const { items } = await this.repository.list({

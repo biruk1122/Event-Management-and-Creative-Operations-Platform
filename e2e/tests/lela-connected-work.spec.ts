@@ -153,8 +153,7 @@ test.describe("Lela connected work presentation", () => {
             (value) => document.documentElement.classList.toggle("dark", value),
             dark,
           );
-          const views =
-            route === "/tasks" ? ["List", "Board", "Calendar"] : ["List"];
+          const views = route === "/tasks" ? ["List", "Board"] : ["List"];
           for (const view of views) {
             if (route === "/tasks")
               await page
@@ -455,17 +454,14 @@ test.describe("Lela connected work presentation", () => {
       // Existing routes, not invented workspace tabs: the API owns the connection.
       await page.goto("/tasks");
       await page.getByLabel("Search tasks").fill(taskTitle);
-      for (const view of ["List", "Board", "Calendar"]) {
+      for (const view of ["List", "Board"]) {
         await page
           .getByRole("group", { name: "Task view" })
           .getByRole("button", { name: view })
           .click();
-        // List view links the title to the task details page; Board and
-        // Calendar still open the task from a button.
+        // Both views link the title to the task's own page.
         await expect(
-          page.getByRole(view === "List" ? "link" : "button", {
-            name: new RegExp(taskTitle),
-          }),
+          page.getByRole("link", { name: new RegExp(taskTitle) }).first(),
         ).toBeVisible();
         expect(
           await page.evaluate(
@@ -478,27 +474,28 @@ test.describe("Lela connected work presentation", () => {
           fullPage: true,
         });
       }
-      const taskOpener = page.getByRole("button", {
-        name: taskTitle,
-        exact: true,
-      });
+      // On a phone each task is one card link, named by its whole content.
+      const taskOpener = page
+        .getByRole("link", { name: new RegExp(taskTitle) })
+        .first();
       await taskOpener.focus();
       await page.keyboard.press("Enter");
       await expect(
-        detail.getByRole("heading", { name: taskTitle, exact: true }),
+        page.getByRole("heading", { level: 1, name: taskTitle, exact: true }),
       ).toBeVisible();
       await expectNoWcag22AaViolations(page, "Connected task detail");
       expect(
-        await detail.evaluate(
-          (element) => element.scrollWidth <= element.clientWidth,
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
       await page.screenshot({
         path: testInfo.outputPath(`${area.endpoint}-task-detail.png`),
         fullPage: true,
       });
-      await page.keyboard.press("Escape");
-      await expect(taskOpener).toBeFocused();
+      // Back keeps the list's search and view in the URL.
+      await page.goBack();
+      await expect(page.getByLabel("Search tasks")).toHaveValue(taskTitle);
       await page
         .getByRole("group", { name: "Task view" })
         .getByRole("button", { name: "Board" })
@@ -516,7 +513,7 @@ test.describe("Lela connected work presentation", () => {
       });
       await page.getByLabel("Search tasks").fill(taskTitle);
       await expect(
-        page.getByRole("button", { name: new RegExp(taskTitle) }),
+        page.getByRole("link", { name: new RegExp(taskTitle) }).first(),
       ).toBeVisible();
     });
   }

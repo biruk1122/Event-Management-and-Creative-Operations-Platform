@@ -1,4 +1,4 @@
-import type { operations } from "@event-platform/api-client";
+import type { components, operations } from "@event-platform/api-client";
 
 import { browserApi } from "@/lib/api/browser";
 import { listAllUsers } from "@/lib/api/user-directory";
@@ -73,7 +73,7 @@ export interface ListTasksParams {
   relatedEventId?: string | null;
   /** Only open tasks that are overdue, blocked, in review or high priority. */
   needsAttention?: boolean | null;
-  sort?: "UPDATED" | "DUE_AT" | "START_AT" | null;
+  sort?: "UPDATED" | "DUE_AT" | "START_AT" | "PRIORITY" | "CREATED" | null;
   page?: number;
   pageSize?: number;
 }
@@ -108,6 +108,29 @@ export async function listTasks(params: ListTasksParams, signal?: AbortSignal) {
     cache: "no-store",
   });
   if (!data) fail(response.status, error);
+  return data;
+}
+
+export type TaskSummary = components["schemas"]["TaskSummaryResponse"];
+
+/** Overview counts over every task the caller may read (same visibility as
+ * the list), optionally narrowed to one department. */
+export async function getTaskSummary(
+  params: { departmentId?: string | null } = {},
+  signal?: AbortSignal,
+): Promise<TaskSummary> {
+  const { data, error, response } = await browserApi.GET(
+    "/api/v1/tasks/summary",
+    {
+      params: {
+        query: params.departmentId ? { departmentId: params.departmentId } : {},
+      },
+      ...(signal ? { signal } : {}),
+      cache: "no-store",
+    },
+  );
+  if (!data)
+    fail(response.status, error, "The task overview could not be loaded.");
   return data;
 }
 

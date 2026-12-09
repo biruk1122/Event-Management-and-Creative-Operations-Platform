@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Route } from "next";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import {
   Check,
@@ -131,7 +132,10 @@ function LoadedTaskDetails({
     retry: false,
   });
   const mutations = useTaskMutations(access);
-  const [editing, setEditing] = useState(false);
+  // The task list's Edit action links here with `?edit=1`; the form still
+  // only opens for someone allowed to edit the task.
+  const editRequested = useSearchParams().get("edit") === "1";
+  const [editing, setEditing] = useState(editRequested);
   const [actionError, setActionError] = useState<string | null>(null);
   const [completionNote, setCompletionNote] = useState("");
   const [subtaskCreateOpen, setSubtaskCreateOpen] = useState(false);
@@ -329,7 +333,7 @@ function LoadedTaskDetails({
         ) : null}
       </header>
 
-      {editing ? (
+      {editing && canEdit ? (
         <TaskEditForm
           task={task}
           busy={mutations.update.isPending}

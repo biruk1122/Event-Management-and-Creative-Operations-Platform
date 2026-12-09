@@ -6,6 +6,7 @@ import { expect, request, test, type Page } from "@playwright/test";
 import { expectNoWcag22AaViolations } from "../fixtures/accessibility.js";
 import { authStatePath, signInThroughUi } from "../fixtures/auth.js";
 import { queryInSchema } from "../fixtures/database.js";
+import { openTaskFromList } from "../fixtures/tasks.js";
 import { apiBaseUrl } from "../fixtures/environment.js";
 import { fixtureName } from "../fixtures/test-data.js";
 import { TEST_USER_PASSWORD } from "../fixtures/test-users.js";
@@ -109,28 +110,30 @@ test.describe("Task assignment and collaboration — end to end", () => {
       const taskId = ((await create.json()) as { id: string }).id;
 
       await page.goto("/tasks");
-      await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Tasks" }),
+      ).toBeVisible();
       await expectNoWcag22AaViolations(page, "tasks list");
-      await page.getByRole("button", { name: title }).first().click();
-      const detail = page.getByRole("dialog");
-      await expect(detail.getByRole("heading", { name: title })).toBeVisible();
+      // The list opens the task's own page, where assignment, checkpoints,
+      // comments, files and review all live.
+      await openTaskFromList(page, title);
 
-      await detail.getByRole("combobox", { name: "Add assignee" }).click();
+      // Choosing a person adds them straight away.
+      await page.getByRole("combobox", { name: "Add assignee" }).click();
       await page
         .getByRole("option", { name: assigneeName, exact: true })
         .click();
-      await detail.getByRole("button", { name: "Add", exact: true }).click();
       await expect(
-        detail.getByText(assigneeName, { exact: true }),
+        page.getByRole("button", { name: `Remove ${assigneeName}` }),
       ).toBeVisible();
 
       // Checklist items are authored by whoever holds `task.update` (the
       // creator/manager side) - the assignee below only has
       // `task.update_progress` and can toggle it, not add it.
       const checkpoint = "Draft the brief";
-      await detail.getByLabel("New checkpoint description").fill(checkpoint);
-      await detail.getByRole("button", { name: "Add checkpoint" }).click();
-      await expect(detail.getByText(checkpoint, { exact: true })).toBeVisible();
+      await page.getByLabel("New checkpoint description").fill(checkpoint);
+      await page.getByRole("button", { name: "Add checkpoint" }).click();
+      await expect(page.getByText(checkpoint, { exact: true })).toBeVisible();
 
       const memberPage = await browser.newPage();
       await signInThroughUi(memberPage, {
@@ -141,36 +144,29 @@ test.describe("Task assignment and collaboration — end to end", () => {
         firstName: "Task",
         lastName: `Collaborator ${collaboratorSuffix}`,
       });
-      await memberPage.goto("/tasks");
-      await memberPage.getByRole("button", { name: title }).first().click();
-      const memberDetail = memberPage.getByRole("dialog");
+      await openTaskFromList(memberPage, title);
       // The checkbox is controlled by server state, so it flips only after
       // the toggle round-trip; `.check()` would require an immediate flip.
-      await memberDetail
+      await memberPage
         .getByRole("checkbox", { name: `Mark "${checkpoint}" complete` })
         .click();
       await expect(
-        memberDetail.getByRole("checkbox", {
+        memberPage.getByRole("checkbox", {
           name: `Mark "${checkpoint}" incomplete`,
         }),
       ).toBeChecked();
       await expect(
-        memberDetail.getByRole("progressbar", { name: "Task progress" }),
+        memberPage.getByRole("progressbar", { name: "Task progress" }),
       ).toHaveAttribute("aria-valuenow", "100");
-      await memberDetail.getByLabel("Add comment").fill(comment);
-      await memberDetail.getByRole("button", { name: "Add comment" }).click();
+      await memberPage.getByLabel("Add a comment").fill(comment);
+      await memberPage.getByRole("button", { name: "Post comment" }).click();
       await expect(
-        memberDetail.getByText(comment, { exact: true }),
+        memberPage.getByText(comment, { exact: true }),
       ).toBeVisible();
 
-      await memberDetail.locator('input[type="file"]').setInputFiles({
-        name: filename,
-        mimeType: "text/plain",
-        buffer: Buffer.from("task attachment", "utf8"),
-      });
-      // A real upload to storage plus the (test-mode) file scan step is
-      // slower than a typical page action, so give it its own headroom
-      // beyond the suite's default action timeout.
+      // Choosing a file uploads it. A real upload to storage plus the
+      // (test-mode) file scan step is slower than a typical page action, so
+      // give it its own headroom beyond the suite's default action timeout.
       const storageUpload = memberPage.waitForResponse(
         (response) =>
           response.request().method() === "POST" &&
@@ -180,46 +176,46 @@ test.describe("Task assignment and collaboration — end to end", () => {
             ).port,
         { timeout: 45_000 },
       );
-      await memberDetail.getByRole("button", { name: "Upload" }).click();
+      await memberPage
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({
+          name: filename,
+          mimeType: "text/plain",
+          buffer: Buffer.from("task attachment", "utf8"),
+        });
       expect((await storageUpload).ok()).toBe(true);
       await expect(
-        memberDetail.getByText(filename, { exact: true }),
+        memberPage.getByText(filename, { exact: true }),
       ).toBeVisible();
 
-      // Status transitions and submit live in the compact "Actions" menu,
-      // not as a flat row of buttons - its trigger is in the dialog, but
-      // Radix portals the open menu's items out to the document body.
-      await memberDetail.getByRole("button", { name: "Actions" }).click();
       await memberPage
-        .getByRole("menuitem", { name: "Move to In progress" })
+        .getByRole("button", { name: "Move to In progress" })
         .click();
-      await memberDetail.getByRole("button", { name: "Actions" }).click();
       await expect(
-        memberPage.getByRole("menuitem", { name: "Submit for review" }),
+        memberPage.getByRole("button", { name: "Submit for review" }),
       ).toBeVisible();
       await memberPage
-        .getByRole("menuitem", { name: "Submit for review" })
+        .getByRole("button", { name: "Submit for review" })
         .click();
+      await expect(
+        memberPage.getByRole("button", { name: "Submit for review" }),
+      ).toHaveCount(0);
       await memberPage.close();
+
       await page.reload();
-      await page.getByRole("button", { name: title }).first().click();
-      const reviewDetail = page.getByRole("dialog");
+      await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
+      await page.getByRole("button", { name: "Approve" }).click();
       await expect(
-        reviewDetail.getByRole("button", { name: "Approve" }),
-      ).toBeVisible();
-      await reviewDetail.getByRole("button", { name: "Approve" }).click();
-      await expect(
-        reviewDetail.getByText("Completed", { exact: true }),
+        page.getByText("Completed", { exact: true }).first(),
       ).toBeVisible();
 
       await page.reload();
-      await page.getByRole("button", { name: title }).first().click();
-      const reloaded = page.getByRole("dialog");
       await expect(
-        reloaded.getByText("Completed", { exact: true }),
+        page.getByText("Completed", { exact: true }).first(),
       ).toBeVisible();
-      await expect(reloaded.getByText(comment, { exact: true })).toBeVisible();
-      await expect(reloaded.getByText(filename, { exact: true })).toBeVisible();
+      await expect(page.getByText(comment, { exact: true })).toBeVisible();
+      await expect(page.getByText(filename, { exact: true })).toBeVisible();
 
       const task = await page.request.get(
         `${apiBaseUrl}/api/v1/tasks/${taskId}`,
@@ -303,7 +299,7 @@ test.describe("Task assignment and collaboration — end to end", () => {
 
         await disposablePage.goto("/tasks");
         await expect(
-          disposablePage.getByRole("heading", { name: "Tasks" }),
+          disposablePage.getByRole("heading", { level: 1, name: "Tasks" }),
         ).toBeVisible();
         await expect(disposablePage.getByText(title)).toHaveCount(0);
         const read = await disposablePage.request.get(

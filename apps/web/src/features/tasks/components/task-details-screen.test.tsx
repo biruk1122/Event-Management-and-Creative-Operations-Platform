@@ -17,6 +17,7 @@ import {
 import { TaskDetailsScreen, activityLine } from "./task-details-screen";
 
 const access = vi.hoisted(() => ({ current: null as unknown }));
+const url = vi.hoisted(() => ({ search: "" }));
 
 vi.mock("@/features/auth/api/access-queries", () => ({
   accessKey: ["access"],
@@ -55,7 +56,10 @@ vi.mock("@/features/campaigns/api/campaigns-gateway", () => ({
     Promise.resolve({ items: [{ id: "campaign-1", name: "Citywide launch" }] }),
 }));
 
-afterEach(() => vi.resetAllMocks());
+afterEach(() => {
+  vi.resetAllMocks();
+  url.search = "";
+});
 
 const person = (id: string, first: string, last: string): TaskPerson => ({
   id,
@@ -127,7 +131,7 @@ function renderDetails(task: Task, activity: TaskActivity[] = []) {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   usePathname: () => "/tasks",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(url.search),
 }));
 describe("task details page", () => {
   it("shows the task read-only by default with its identifier, and offers Edit only to people who may edit", async () => {
@@ -145,6 +149,32 @@ describe("task details page", () => {
     ).toBeVisible();
     expect(screen.getByText("TSK-042")).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit" })).toBeVisible();
+    expect(
+      screen.queryByRole("form", { name: "Edit task" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens straight into the edit form from the list's Edit action, only for someone who may edit", async () => {
+    url.search = "edit=1";
+    givenAccess(
+      "SUPER_ADMIN",
+      [
+        ["task.read", "ORGANIZATION"],
+        ["task.update", "ORGANIZATION"],
+      ],
+      "creator-1",
+    );
+    renderDetails(taskWith());
+    expect(
+      await screen.findByRole("form", { name: "Edit task" }),
+    ).toBeVisible();
+  });
+
+  it("ignores the edit request for someone who may not edit", async () => {
+    url.search = "edit=1";
+    givenAccess("DEPARTMENT_MEMBER", [["task.read", "SELF"]], "member-1");
+    renderDetails(taskWith());
+    await screen.findByRole("heading", { name: taskWith().title });
     expect(
       screen.queryByRole("form", { name: "Edit task" }),
     ).not.toBeInTheDocument();

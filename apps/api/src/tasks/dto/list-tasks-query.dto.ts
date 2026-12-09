@@ -19,6 +19,10 @@ export enum TaskSort {
   UPDATED = "UPDATED",
   DUE_AT = "DUE_AT",
   START_AT = "START_AT",
+  /** Urgent first, then by deadline. */
+  PRIORITY = "PRIORITY",
+  /** Newest created first. */
+  CREATED = "CREATED",
 }
 
 export class ListTasksQueryDto {
@@ -71,7 +75,11 @@ export class ListTasksQueryDto {
   @IsUUID()
   parentTaskId?: string;
 
-  @ApiPropertyOptional({ maxLength: 200 })
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description:
+      "Matches the title, description, TSK-### identifier, or an assignee's name or email.",
+  })
   @IsOptional()
   @IsString()
   @MaxLength(200)
