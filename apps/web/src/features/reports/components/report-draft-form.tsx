@@ -9,6 +9,7 @@ import {
   useState,
   type ElementType,
   type FormEvent,
+  type ReactNode,
   type Ref,
 } from "react";
 import {
@@ -18,8 +19,8 @@ import {
   ChartColumn,
   Check,
   ChevronRight,
-  CircleAlert,
   Crosshair,
+  FileText,
   Info,
   Lightbulb,
   LoaderCircle,
@@ -32,8 +33,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { Alert, AlertTitle } from "@/components/ui/alert";
+import { cn } from "@/lib/utils";
+
 import { ReportCampaignField } from "./report-campaign-field";
-import styles from "./report-draft-form.module.css";
+import styles from "./report-draft-dialog.module.css";
 import { todayInAppZone } from "../lib/reports-dashboard";
 import {
   NARRATIVE_FIELDS,
@@ -48,11 +52,20 @@ export interface WorkspaceChoice {
   name: string;
 }
 
-/** Lets the modal ask the form to close: a form with unsaved changes asks
- * the person to confirm first. */
+/** Lets the modal ask the form to close (a click outside, or Escape). A form
+ * with unsaved changes stays open, shakes and says why; Cancel and Close are
+ * the explicit ways to discard, as in the New task modal. */
 export interface ReportDraftFormHandle {
   requestClose: () => void;
 }
+
+/** The dialog frame for the form: a transparent, centred shell, so the card
+ * inside can shake without fighting Radix's centring transform (the same
+ * frame as the New task modal). */
+export const reportDraftDialogClassName = cn(
+  styles.root,
+  "flex max-h-none w-[calc(100%-1.5rem)] max-w-[1184px] flex-col gap-0 overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none outline-none sm:max-w-[1184px]",
+);
 
 interface ReportDraftFormProps {
   initial?: ReportDetail | null;
@@ -216,7 +229,6 @@ export function ReportDraftForm({
   const id = (name: string) => `${prefix}-${name}`;
   const titleRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const keepRef = useRef<HTMLButtonElement>(null);
   const [today] = useState(() => todayProp ?? todayInAppZone());
 
   const editing = Boolean(initial);
@@ -260,7 +272,8 @@ export function ReportDraftForm({
     ),
   );
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
-  const [confirming, setConfirming] = useState(false);
+  const [shaking, setShaking] = useState(false);
+  const [closeBlocked, setCloseBlocked] = useState(false);
   const [baseline] = useState(() => snapshot());
 
   const completion = type === "CAMPAIGN_COMPLETION";
@@ -304,14 +317,16 @@ export function ReportDraftForm({
     // Only where the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    if (confirming) keepRef.current?.focus();
-  }, [confirming]);
-
+  /** Unsaved changes keep the modal open: shake it and say why. */
   function requestClose() {
     if (busy) return;
-    if (dirty) setConfirming(true);
-    else onCancel();
+    if (!dirty) {
+      onCancel();
+      return;
+    }
+    setCloseBlocked(true);
+    setShaking(false);
+    requestAnimationFrame(() => setShaking(true));
   }
   useImperativeHandle(ref, () => ({ requestClose }));
 
@@ -384,7 +399,6 @@ export function ReportDraftForm({
 
   function changeType(next: ReportType) {
     setType(next);
-    setConfirming(false);
     if (next === "MONTHLY" && validDate(start)) setMonth(start.slice(0, 7));
     if (type === "MONTHLY" && period) setStart(period.start);
     setErrors({});
@@ -460,76 +474,70 @@ export function ReportDraftForm({
       onSubmit={submit}
       aria-label="Report draft"
       aria-busy={busy}
-      className={styles.inner}
+      className={cn(styles.card, shaking && styles.shake)}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) setShaking(false);
+      }}
     >
-      <div className={styles.topBar}>
-        <nav aria-label="Breadcrumb">
-          <ol className={styles.crumbs}>
-            <li>
-              <button
-                type="button"
-                className={styles.crumbLink}
-                onClick={requestClose}
-              >
-                Reports
-              </button>
-              <ChevronRight aria-hidden="true" size={14} />
-            </li>
-            <li className={styles.crumbHere} aria-current="page">
-              {editing ? "Edit draft" : "New draft"}
-            </li>
-          </ol>
-        </nav>
-        <div className={styles.topRight}>
-          {dirty ? (
-            <span className={styles.unsaved}>
-              <span aria-hidden="true" className={styles.unsavedDot} />
-              Unsaved changes
-            </span>
-          ) : null}
-          <span className={styles.badge}>Draft</span>
+      <header className={styles.header}>
+        <div className={styles.headerMain}>
+          <span className={styles.headerIcon} aria-hidden="true">
+            <FileText size={26} strokeWidth={2} />
+          </span>
+          <div className={styles.headerText}>
+            <div className={styles.titleRow}>
+              <TitleTag className={styles.title}>
+                {editing ? "Edit report draft" : "New report draft"}
+              </TitleTag>
+              <span className={styles.draftPill}>Draft</span>
+            </div>
+            <LeadTag className={styles.lede}>
+              Capture your work in your own words. Saving a draft keeps it
+              private — it isn&apos;t submitted for review until you choose to.
+            </LeadTag>
+          </div>
+        </div>
+        <div className={styles.headerAside}>
+          <p className={styles.crumbs}>
+            <span>Workspace</span>
+            <ChevronRight aria-hidden="true" size={14} />
+            <span>Reports</span>
+          </p>
           <button
             type="button"
-            className={styles.close}
+            className={styles.closeButton}
             aria-label="Close"
-            onClick={requestClose}
+            disabled={busy}
+            onClick={onCancel}
           >
-            <X aria-hidden="true" size={18} />
+            <X aria-hidden="true" size={18} strokeWidth={2.2} />
           </button>
         </div>
-      </div>
+      </header>
 
-      <div className={styles.heading}>
-        <TitleTag className={styles.title}>
-          {editing ? "Edit report draft" : "New report draft"}
-        </TitleTag>
-        <LeadTag className={styles.lead}>
-          Capture your work in your own words. Saving a draft keeps it private —
-          it isn&apos;t submitted for review until you choose to.
-        </LeadTag>
-      </div>
-
-      <div className={styles.columns}>
-        <div className={styles.main}>
-          {error ? (
-            <div role="alert" className={styles.alert}>
-              <CircleAlert aria-hidden="true" size={18} />
-              <span>
-                <strong>The draft was not saved.</strong> {error}
-              </span>
-            </div>
-          ) : null}
-          {errorList.length > 0 ? (
-            <div role="alert" className={styles.alert}>
-              <CircleAlert aria-hidden="true" size={18} />
-              <span>
-                <strong>Check the highlighted fields.</strong>
-                <ul className={styles.alertList}>
-                  {errorList.map((message) => (
-                    <li key={message}>{message}</li>
-                  ))}
-                </ul>
-              </span>
+      <div className={styles.body}>
+        <div className={styles.formColumn}>
+          {error || errorList.length > 0 ? (
+            <div className={styles.alerts}>
+              {error ? (
+                <Alert variant="destructive">
+                  <AlertTitle>
+                    <strong>The draft was not saved.</strong> {error}
+                  </AlertTitle>
+                </Alert>
+              ) : null}
+              {errorList.length > 0 ? (
+                <Alert variant="destructive">
+                  <AlertTitle>
+                    <strong>Check the highlighted fields.</strong>
+                    <ul className={styles.alertList}>
+                      {errorList.map((message) => (
+                        <li key={message}>{message}</li>
+                      ))}
+                    </ul>
+                  </AlertTitle>
+                </Alert>
+              ) : null}
             </div>
           ) : null}
 
@@ -538,7 +546,6 @@ export function ReportDraftForm({
               step={1}
               titleId={id("details")}
               title="Report details"
-              sub="What this report is and the period it covers"
             />
 
             <div className={styles.field}>
@@ -554,7 +561,7 @@ export function ReportDraftForm({
                 ref={titleRef}
                 id={id("title")}
                 name="title"
-                className={styles.input}
+                className={styles.nameInput}
                 value={title}
                 maxLength={TITLE_MAX}
                 placeholder="e.g. Production shoot — day 3 wrap-up"
@@ -573,51 +580,56 @@ export function ReportDraftForm({
               <label htmlFor={id("description")} className={styles.label}>
                 Description
               </label>
-              <textarea
-                id={id("description")}
-                name="description"
+              <div
                 className={styles.textarea}
-                rows={3}
-                maxLength={5000}
-                value={description}
-                readOnly={busy}
-                placeholder="A quick summary of this report, independent of the sections below."
-                aria-invalid={errors.description ? true : undefined}
-                aria-describedby={
-                  errors.description ? id("description-error") : undefined
-                }
-                onChange={(event) => {
-                  setDescription(event.target.value);
-                  clearError("description");
-                }}
-              />
+                data-invalid={errors.description ? "" : undefined}
+              >
+                <textarea
+                  id={id("description")}
+                  name="description"
+                  rows={3}
+                  maxLength={5000}
+                  value={description}
+                  readOnly={busy}
+                  placeholder="A quick summary of this report, independent of the sections below."
+                  aria-invalid={errors.description ? true : undefined}
+                  aria-describedby={
+                    errors.description ? id("description-error") : undefined
+                  }
+                  onChange={(event) => {
+                    setDescription(event.target.value);
+                    clearError("description");
+                  }}
+                />
+              </div>
               <FieldError
                 id={id("description-error")}
                 message={errors.description}
               />
             </div>
 
-            <fieldset className={styles.typeGroup} disabled={busy}>
+            <fieldset className={styles.fieldset} disabled={busy}>
               <legend className={styles.label}>Report type</legend>
-              <div className={styles.types}>
+              <div className={styles.segments}>
                 {typeOptions.map((value) => (
-                  <label key={value} className={styles.typeOption}>
+                  <label
+                    key={value}
+                    className={styles.segment}
+                    data-checked={type === value ? "" : undefined}
+                  >
                     <input
                       type="radio"
                       name="type"
                       value={value}
-                      className={styles.typeInput}
+                      className={styles.segmentInput}
                       checked={type === value}
                       onChange={() => changeType(value)}
                     />
-                    <span aria-hidden="true" className={styles.radio} />
-                    <span className={styles.typeText}>
-                      <span className={styles.typeLabel}>
-                        {TYPE_LABELS[value]}
-                      </span>
-                      <span className={styles.typeSub}>
-                        {TYPE_HINTS[value]}
-                      </span>
+                    <span className={styles.segmentLabel}>
+                      {TYPE_LABELS[value]}
+                    </span>
+                    <span className={styles.segmentHint}>
+                      {TYPE_HINTS[value]}
                     </span>
                   </label>
                 ))}
@@ -635,7 +647,7 @@ export function ReportDraftForm({
                   label: styles.label,
                   select: styles.select,
                   hint: styles.hint,
-                  error: styles.fieldError,
+                  error: styles.error,
                 }}
                 onChange={(value) => {
                   setCampaignWorkspaceId(value);
@@ -644,7 +656,7 @@ export function ReportDraftForm({
               />
             ) : null}
 
-            <div className={styles.periodGrid}>
+            <div className={styles.grid2}>
               <div className={styles.field}>
                 {monthly ? (
                   <>
@@ -764,27 +776,28 @@ export function ReportDraftForm({
           </section>
 
           <section aria-labelledby={id("narrative")} className={styles.section}>
-            <div className={styles.sectionHead}>
-              <SectionHead
-                step={2}
-                titleId={id("narrative")}
-                title="Your work narrative"
-                sub="Can stay blank in a draft — complete before submitting"
-              />
-              <div className={styles.progress}>
-                <div aria-hidden="true" className={styles.progressTrack}>
-                  <div
-                    className={styles.progressFill}
-                    style={{
-                      width: `${(filledCount / fields.length) * 100}%`,
-                    }}
-                  />
-                </div>
-                <span className={styles.progressText}>
+            <SectionHead
+              step={2}
+              titleId={id("narrative")}
+              title="Your work narrative"
+              meta={
+                <span className={styles.sectionMeta}>
+                  <span aria-hidden="true" className={styles.miniTrack}>
+                    <span
+                      className={styles.miniFill}
+                      style={{
+                        display: "block",
+                        width: `${(filledCount / fields.length) * 100}%`,
+                      }}
+                    />
+                  </span>{" "}
                   {filledCount} of {fields.length} filled
                 </span>
-              </div>
-            </div>
+              }
+            />
+            <p className={styles.sectionSub}>
+              Can stay blank in a draft — complete before submitting
+            </p>
             <div className={styles.narrative}>
               {fields.map(({ key, label }) => {
                 const look = SECTION_LOOK[key] ?? {
@@ -796,42 +809,44 @@ export function ReportDraftForm({
                 const value = sections[key] ?? "";
                 const filled = value.trim().length > 0;
                 return (
-                  <div key={key} className={styles.card}>
+                  <div key={key} className={styles.field}>
                     <div className={styles.cardHead}>
                       <label htmlFor={id(key)} className={styles.cardLabel}>
                         <span
                           aria-hidden="true"
-                          className={`${styles.cardIcon} ${styles[look.tone]}`}
+                          className={cn(styles.cardIcon, styles[look.tone])}
                         >
                           <Icon size={15} />
                         </span>
                         {label}
                       </label>
                       <span
-                        className={
-                          filled ? styles.pillFilled : styles.pillEmpty
-                        }
+                        className={styles.status}
+                        data-filled={filled ? "" : undefined}
                       >
                         {filled ? "Filled" : "Empty"}
                       </span>
                     </div>
-                    <textarea
-                      id={id(key)}
-                      name={key}
-                      className={styles.textarea}
-                      rows={6}
-                      maxLength={5000}
-                      value={value}
-                      readOnly={busy}
-                      placeholder={look.placeholder}
-                      onChange={(event) =>
-                        setSections((current) => ({
-                          ...current,
-                          [key]: event.target.value,
-                        }))
-                      }
-                    />
-                    <span className={styles.words}>{words(value)} words</span>
+                    <div className={styles.textarea}>
+                      <textarea
+                        id={id(key)}
+                        name={key}
+                        rows={5}
+                        maxLength={5000}
+                        value={value}
+                        readOnly={busy}
+                        placeholder={look.placeholder}
+                        onChange={(event) =>
+                          setSections((current) => ({
+                            ...current,
+                            [key]: event.target.value,
+                          }))
+                        }
+                      />
+                      <div className={styles.textareaBar}>
+                        {words(value)} words
+                      </div>
+                    </div>
                   </div>
                 );
               })}
@@ -847,18 +862,20 @@ export function ReportDraftForm({
                 step={nextStep()}
                 titleId={id("consolidate")}
                 title="Consolidate department reports"
-                sub="Fold reviewed Department Manager reports into this one"
               />
+              <p className={styles.sectionSub}>
+                Fold reviewed Department Manager reports into this one
+              </p>
               {consolidation.reports.length === 0 ? (
                 <p className={styles.note}>
                   No reviewed Department Manager reports are available to
                   consolidate yet.
                 </p>
               ) : (
-                <ul className={styles.choices}>
+                <ul className={styles.list}>
                   {consolidation.reports.map((report) => (
                     <li key={report.id}>
-                      <label className={styles.choice}>
+                      <label className={cn(styles.listItem, styles.choice)}>
                         <input
                           type="checkbox"
                           checked={sourceReportIds.includes(report.id)}
@@ -895,8 +912,10 @@ export function ReportDraftForm({
                 step={nextStep()}
                 titleId={id("attachments")}
                 title="Attachments"
-                sub="Files upload when you save the draft"
               />
+              <p className={styles.sectionSub}>
+                Files upload when you save the draft
+              </p>
               <input
                 ref={fileRef}
                 type="file"
@@ -904,7 +923,7 @@ export function ReportDraftForm({
                 aria-label="Add attachments"
                 disabled={busy}
                 accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp,.gif,.txt"
-                className={styles.hiddenInput}
+                className={styles.srOnly}
                 tabIndex={-1}
                 onChange={(event) => {
                   const picked = Array.from(event.target.files ?? []);
@@ -913,7 +932,8 @@ export function ReportDraftForm({
                 }}
               />
               <div
-                className={`${styles.drop} ${dragging ? styles.dropActive : ""}`}
+                className={styles.dropzone}
+                data-dragging={dragging ? "" : undefined}
                 onDragEnter={(event) => {
                   event.preventDefault();
                   if (!busy) setDragging(true);
@@ -953,21 +973,24 @@ export function ReportDraftForm({
                       </button>
                     </span>
                   )}
-                  <span className={styles.hint}>
+                  <span className={styles.dropHint}>
                     PDF, Word, Excel, PNG, JPG, WEBP, GIF or text · up to 100 MB
                     each
                   </span>
                 </div>
               </div>
               {attachmentWarning ? (
-                <p role="alert" className={styles.alert}>
-                  {attachmentWarning}
-                </p>
+                <Alert>
+                  <AlertTitle>{attachmentWarning}</AlertTitle>
+                </Alert>
               ) : null}
               {files.length > 0 ? (
-                <ul className={styles.files} aria-label="Files to upload">
+                <ul className={styles.list} aria-label="Files to upload">
                   {files.map((file, index) => (
-                    <li key={`${file.name}-${index}`} className={styles.file}>
+                    <li
+                      key={`${file.name}-${index}`}
+                      className={styles.listItem}
+                    >
                       <span aria-hidden="true" className={styles.fileExt}>
                         {(file.name.includes(".")
                           ? (file.name.split(".").pop() ?? "")
@@ -1003,78 +1026,63 @@ export function ReportDraftForm({
               ) : null}
             </section>
           ) : null}
-
-          <div className={styles.actions}>
-            {confirming ? (
-              <>
-                <span role="alert" className={styles.confirmText}>
-                  {editing
-                    ? "Discard your changes? Everything you've changed will be lost."
-                    : "Discard this draft? Everything you've entered will be cleared."}
-                </span>
-                <div className={styles.buttons}>
-                  <button
-                    ref={keepRef}
-                    type="button"
-                    className={styles.ghost}
-                    onClick={() => setConfirming(false)}
-                  >
-                    Keep editing
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.danger}
-                    onClick={onCancel}
-                  >
-                    Discard
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <span className={styles.actionsNote}>
-                  <Info aria-hidden="true" size={14} />
-                  Saving doesn&apos;t submit for review
-                </span>
-                <div className={styles.buttons}>
-                  <button
-                    type="button"
-                    className={styles.ghost}
-                    aria-disabled={busy || undefined}
-                    onClick={requestClose}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className={styles.primary}
-                    aria-disabled={busy || undefined}
-                  >
-                    {busy ? (
-                      <LoaderCircle
-                        aria-hidden="true"
-                        size={16}
-                        className={styles.spinner}
-                      />
-                    ) : (
-                      <Save aria-hidden="true" size={16} />
-                    )}
-                    {busy ? "Saving…" : "Save draft"}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
         </div>
 
         <aside aria-label="Draft progress" className={styles.aside}>
+          <p className={styles.liveLabel}>
+            <span className={styles.liveDot} aria-hidden="true" />
+            Live preview
+          </p>
+
+          <div className={cn(styles.panel, styles.previewCard)}>
+            <div className={styles.previewTop}>
+              <span className={styles.badge}>{TYPE_LABELS[type]}</span>
+              <span className={styles.badge}>Draft</span>
+            </div>
+            <p
+              className={styles.previewName}
+              data-empty={title.trim() ? undefined : ""}
+            >
+              {title.trim() || "Your report title appears here"}
+            </p>
+            <div className={styles.rule} />
+            <dl className={styles.facts}>
+              <div className={styles.fact}>
+                <dt>Type</dt>
+                <dd>{TYPE_LABELS[type]}</dd>
+              </div>
+              <div className={styles.fact}>
+                <dt>Period</dt>
+                <dd>{periodShort}</dd>
+              </div>
+              <div className={styles.fact}>
+                <dt>Attachments</dt>
+                <dd>
+                  {files.length
+                    ? `${files.length} file${files.length === 1 ? "" : "s"}`
+                    : "None"}
+                </dd>
+              </div>
+              <div className={styles.fact}>
+                <dt>Time zone</dt>
+                <dd>EAT (UTC+3)</dd>
+              </div>
+            </dl>
+            <div className={styles.track} aria-hidden="true">
+              <div
+                className={styles.trackFill}
+                style={{ width: `${Math.max(percent, 4)}%` }}
+              />
+            </div>
+          </div>
+
           <div className={styles.panel}>
             <div className={styles.ready}>
               <svg
                 role="img"
                 aria-label={`${percent} percent ready`}
-                width="76"
-                height="76"
+                width="64"
+                height="64"
                 viewBox="0 0 80 80"
                 className={styles.ring}
               >
@@ -1102,40 +1110,38 @@ export function ReportDraftForm({
                   y="46"
                   textAnchor="middle"
                   fontSize="18"
-                  fontWeight="600"
+                  fontWeight="700"
                   className={styles.ringText}
                 >
                   {percent}%
                 </text>
               </svg>
               <div className={styles.readyText}>
-                <p className={styles.readyTitle}>
+                <p className={styles.panelTitle}>
                   {percent === 100
                     ? "Ready to submit"
                     : percent === 0
                       ? "Just getting started"
                       : "Draft in progress"}
                 </p>
-                <span className={styles.readyNote}>
+                <span className={styles.hint}>
                   {percent === 100
                     ? "Everything reviewers need is here."
                     : `${left} step${left === 1 ? "" : "s"} left before you can submit.`}
                 </span>
               </div>
             </div>
-            <ul className={styles.checks}>
+            <ul className={styles.checklist}>
               {checks.map((check) => (
-                <li key={check.label} className={styles.check}>
-                  {check.done ? (
-                    <span aria-hidden="true" className={styles.checkDone}>
-                      <Check size={12} strokeWidth={3} />
-                    </span>
-                  ) : (
-                    <span aria-hidden="true" className={styles.checkTodo} />
-                  )}
-                  <span
-                    className={check.done ? styles.checkLabelDone : undefined}
-                  >
+                <li
+                  key={check.label}
+                  className={styles.check}
+                  data-done={check.done ? "" : undefined}
+                >
+                  <span className={styles.checkBox} aria-hidden="true">
+                    {check.done ? <Check size={12} strokeWidth={3.5} /> : null}
+                  </span>
+                  <span>
                     {check.label}
                     <span className={styles.srOnly}>
                       {check.done ? " (done)" : " (to do)"}
@@ -1144,35 +1150,13 @@ export function ReportDraftForm({
                 </li>
               ))}
             </ul>
-            <div aria-hidden="true" className={styles.divider} />
-            <dl className={styles.facts}>
-              <div className={styles.fact}>
-                <dt>Type</dt>
-                <dd>{TYPE_LABELS[type]}</dd>
-              </div>
-              <div className={styles.fact}>
-                <dt>Period</dt>
-                <dd>{periodShort}</dd>
-              </div>
-              <div className={styles.fact}>
-                <dt>Attachments</dt>
-                <dd>
-                  {files.length
-                    ? `${files.length} file${files.length === 1 ? "" : "s"}`
-                    : "None"}
-                </dd>
-              </div>
-              <div className={styles.fact}>
-                <dt>Time zone</dt>
-                <dd>EAT (UTC+3)</dd>
-              </div>
-            </dl>
           </div>
-          <div className={styles.tip}>
-            <span className={styles.tipHead}>
+
+          <div className={styles.panel}>
+            <p className={cn(styles.panelTitle, styles.tipHead)}>
               <Lightbulb aria-hidden="true" size={16} />
               Writing tip
-            </span>
+            </p>
             <p className={styles.tipText}>
               Be specific: name the task, what blocked it and what you&apos;ll
               do next. Reviewers act faster on concrete details.
@@ -1180,6 +1164,50 @@ export function ReportDraftForm({
           </div>
         </aside>
       </div>
+
+      <footer className={styles.footer}>
+        <div>
+          <p role="status" className={styles.blocked}>
+            {closeBlocked && dirty
+              ? "You have unsaved changes. Save the draft, or cancel to discard them."
+              : ""}
+          </p>
+          {closeBlocked && dirty ? null : (
+            <p className={styles.shortcut}>
+              <Info aria-hidden="true" size={14} />
+              Saving doesn&apos;t submit for review
+            </p>
+          )}
+        </div>
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.secondaryButton}
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) onCancel();
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className={styles.primaryButton}
+            aria-disabled={busy || undefined}
+          >
+            {busy ? (
+              <LoaderCircle
+                aria-hidden="true"
+                size={18}
+                className={styles.spinner}
+              />
+            ) : (
+              <Save aria-hidden="true" size={18} />
+            )}
+            {busy ? "Saving…" : "Save draft"}
+          </button>
+        </div>
+      </footer>
     </form>
   );
 }
@@ -1188,24 +1216,23 @@ function SectionHead({
   step,
   titleId,
   title,
-  sub,
+  meta,
 }: {
   step: number;
   titleId: string;
   title: string;
-  sub: string;
+  meta?: ReactNode;
 }) {
   return (
-    <div className={styles.sectionTitleRow}>
-      <span aria-hidden="true" className={styles.step}>
-        {step}
+    <div className={styles.sectionHead}>
+      <span aria-hidden="true" className={styles.sectionNumber}>
+        {String(step).padStart(2, "0")}
       </span>
-      <div className={styles.sectionTitles}>
-        <h3 id={titleId} className={styles.sectionTitle}>
-          {title}
-        </h3>
-        <span className={styles.sectionSub}>{sub}</span>
-      </div>
+      <h3 id={titleId} className={styles.sectionTitle}>
+        {title}
+      </h3>
+      <span aria-hidden="true" className={styles.sectionRule} />
+      {meta}
     </div>
   );
 }
@@ -1218,7 +1245,7 @@ function FieldError({
   message: string | undefined;
 }) {
   return message ? (
-    <p id={id} className={styles.fieldError}>
+    <p id={id} className={styles.error}>
       {message}
     </p>
   ) : null;

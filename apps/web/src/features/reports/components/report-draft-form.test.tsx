@@ -1,8 +1,19 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { ReportDraftForm } from "./report-draft-form";
+import {
+  ReportDraftForm,
+  type ReportDraftFormHandle,
+} from "./report-draft-form";
 import type { ReportDetail } from "../lib/report-presentation";
 
 const campaigns = vi.hoisted(() => ({ listCampaigns: vi.fn() }));
@@ -271,27 +282,60 @@ describe("Report draft interactions", () => {
     );
   });
 
-  it("closes at once when untouched, and asks first when there is unsaved work", async () => {
+  it("closes at once when untouched; with unsaved work it stays open and shakes", async () => {
     const user = userEvent.setup();
     const cancel = vi.fn();
-    render(<ReportDraftForm onCancel={cancel} onSave={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    const ref = createRef<ReportDraftFormHandle>();
+    render(<ReportDraftForm ref={ref} onCancel={cancel} onSave={vi.fn()} />);
+    act(() => ref.current?.requestClose());
     expect(cancel).toHaveBeenCalledTimes(1);
 
     await user.type(screen.getByLabelText("Title"), "Half written");
-    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    act(() => ref.current?.requestClose());
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText(
+        "You have unsaved changes. Save the draft, or cancel to discard them.",
+      ),
+    ).toHaveAttribute("role", "status");
+    const form = screen.getByRole("form", { name: "Report draft" });
+    await waitFor(() => expect(form.className).toMatch(/shake/));
+    expect(screen.getByLabelText("Title")).toHaveValue("Half written");
+  });
+
+  it("lets Cancel and Close discard unsaved work explicitly", async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    render(<ReportDraftForm onCancel={cancel} onSave={vi.fn()} />);
+    await user.type(screen.getByLabelText("Title"), "Throw away");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancel).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Discard this draft? Everything you've entered will be cleared.",
-    );
-    const keep = screen.getByRole("button", { name: "Keep editing" });
-    expect(keep).toHaveFocus();
-    await user.click(keep);
-    expect(screen.getByLabelText("Title")).toHaveValue("Half written");
     await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(cancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats a picked attachment as unsaved work", async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    const ref = createRef<ReportDraftFormHandle>();
+    render(
+      <ReportDraftForm
+        ref={ref}
+        canAttach
+        onCancel={cancel}
+        onSave={vi.fn()}
+      />,
+    );
+    await user.upload(
+      screen.getByLabelText("Add attachments"),
+      new File(["x"], "notes.pdf", { type: "application/pdf" }),
+    );
+    act(() => ref.current?.requestClose());
+    expect(cancel).not.toHaveBeenCalled();
+    expect(screen.getByText(/You have unsaved changes/)).toHaveAttribute(
+      "role",
+      "status",
+    );
   });
 
   it("tracks readiness for submission in the sidebar", async () => {

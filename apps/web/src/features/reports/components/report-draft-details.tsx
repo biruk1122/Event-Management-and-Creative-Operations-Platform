@@ -56,6 +56,7 @@ import { reportAbilities } from "../lib/reports-access";
 import { todayInAppZone } from "../lib/reports-dashboard";
 import {
   ReportDraftForm,
+  reportDraftDialogClassName,
   type ReportDraftFormHandle,
   SECTION_LOOK,
   type SectionKey,
@@ -1093,17 +1094,18 @@ export function ReportDraftDetails({
       >
         <DialogContent
           showCloseButton={false}
-          className={cx(draftStyles.root, draftStyles.dialog)}
+          className={reportDraftDialogClassName}
           // Unsaved work is never lost to a stray click or Escape: the form
-          // asks before it closes.
+          // stays open and shakes; it closes at once when nothing changed.
           onEscapeKeyDown={(event) => {
             event.preventDefault();
             draftRef.current?.requestClose();
           }}
-          onInteractOutside={(event) => {
+          onPointerDownOutside={(event) => {
             event.preventDefault();
             draftRef.current?.requestClose();
           }}
+          onFocusOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
         >
           {editing !== null ? (
