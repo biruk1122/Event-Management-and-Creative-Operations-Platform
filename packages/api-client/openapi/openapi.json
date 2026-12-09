@@ -12752,6 +12752,43 @@
         "required": ["id", "outcome", "note", "reviewer", "reviewedAt"],
         "type": "object"
       },
+      "TaskStatusCounts": {
+        "properties": {
+          "BLOCKED": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "CANCELLED": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "COMPLETED": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "IN_PROGRESS": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "TODO": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "UNDER_REVIEW": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "TODO",
+          "IN_PROGRESS",
+          "UNDER_REVIEW",
+          "BLOCKED",
+          "COMPLETED",
+          "CANCELLED"
+        ],
+        "type": "object"
+      },
       "TaskSubtaskSummaryResponse": {
         "properties": {
           "completed": {
@@ -12772,6 +12809,40 @@
           }
         },
         "required": ["total", "completed", "overdue", "remaining"],
+        "type": "object"
+      },
+      "TaskSummaryResponse": {
+        "properties": {
+          "byStatus": {
+            "$ref": "#/components/schemas/TaskStatusCounts"
+          },
+          "departments": {
+            "description": "Distinct departments among the counted tasks.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "dueThisWeek": {
+            "description": "Open tasks due from now until the end of this week (Sunday, East Africa Time).",
+            "minimum": 0,
+            "type": "number"
+          },
+          "overdue": {
+            "description": "Open tasks whose deadline has passed.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "byStatus",
+          "overdue",
+          "dueThisWeek",
+          "departments"
+        ],
         "type": "object"
       },
       "TeamDepartmentSummary": {
@@ -42698,6 +42769,7 @@
             }
           },
           {
+            "description": "Matches the title, description, TSK-### identifier, or an assignee's name or email.",
             "in": "query",
             "name": "search",
             "required": false,
@@ -42767,7 +42839,7 @@
             "required": false,
             "schema": {
               "default": "UPDATED",
-              "enum": ["UPDATED", "DUE_AT", "START_AT"],
+              "enum": ["UPDATED", "DUE_AT", "START_AT", "PRIORITY", "CREATED"],
               "type": "string"
             }
           },
@@ -43121,6 +43193,80 @@
           }
         ],
         "summary": "List the people Super Admin may name as a task's reporting recipient",
+        "tags": ["Task management"]
+      }
+    },
+    "/api/v1/tasks/summary": {
+      "get": {
+        "operationId": "Tasks_summary_v1",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "departmentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspaceId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSummaryResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid request fields, owner, progress, or schedule"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Missing permission, outside the resolved scope, or invalid CSRF token"
+          }
+        },
+        "security": [
+          {
+            "access_token": []
+          }
+        ],
+        "summary": "Overview counts (per status, overdue, due this week) over the caller's visible tasks",
         "tags": ["Task management"]
       }
     },

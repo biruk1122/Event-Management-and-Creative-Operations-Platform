@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
-import { TasksScreen } from "@/features/tasks";
+import { TasksPage } from "@/features/tasks";
 import { createServerApi } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Tasks" };
 
-export default async function TasksPage() {
+export default async function TasksRoute() {
   const api = createServerApi({ cookie: (await cookies()).toString() });
   const { data, response } = await api.GET("/api/v1/auth/me/permissions", {
     cache: "no-store",
@@ -19,14 +20,25 @@ export default async function TasksPage() {
   );
 
   return (
-    <main className="@container mx-auto max-w-352 px-5 py-8 sm:px-8">
-      <div className="mt-6">
-        {allowed ? (
-          <TasksScreen />
-        ) : (
-          <p role="alert">You do not have access to tasks.</p>
-        )}
-      </div>
+    <main className="@container w-full min-w-0">
+      {allowed ? (
+        <Suspense
+          fallback={
+            <p role="status" className="mx-auto max-w-352 px-4 py-8 sm:px-8">
+              Loading tasks…
+            </p>
+          }
+        >
+          <TasksPage />
+        </Suspense>
+      ) : (
+        <section className="mx-auto max-w-352 px-4 py-8 sm:px-8">
+          <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
+          <p role="alert" className="text-muted-foreground mt-2 text-sm">
+            You do not have access to tasks.
+          </p>
+        </section>
+      )}
     </main>
   );
 }

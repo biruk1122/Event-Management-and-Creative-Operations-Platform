@@ -174,3 +174,21 @@ export interface TaskListFilters {
 }
 
 /** Owns API state so the workspace stays a rendering and interaction surface. */
+
+/**
+ * Mirrors the server's `canCreateSubtaskUnder` (two levels only): Super
+ * Admin under any top-level task; Admin and Department Manager only under a
+ * top-level task they created or are assigned to; never a Department
+ * Member. The caller must also hold `task.create`. The server re-checks.
+ */
+export function canCreateSubtaskFor(
+  access: CurrentAccess,
+  task: Task,
+): boolean {
+  if (task.parentTaskId !== null) return false;
+  if (!holdsAny(access.grants, "task.create")) return false;
+  if (access.role === "SUPER_ADMIN") return true;
+  if (access.role !== "ADMIN" && access.role !== "DEPARTMENT_MANAGER")
+    return false;
+  return isCreator(task, access.userId) || isAssignee(task, access.userId);
+}

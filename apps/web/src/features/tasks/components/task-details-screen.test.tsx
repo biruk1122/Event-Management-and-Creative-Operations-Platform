@@ -17,6 +17,7 @@ import {
 import { TaskDetailsScreen, activityLine } from "./task-details-screen";
 
 const access = vi.hoisted(() => ({ current: null as unknown }));
+const url = vi.hoisted(() => ({ search: "" }));
 
 vi.mock("@/features/auth/api/access-queries", () => ({
   accessKey: ["access"],
@@ -41,6 +42,10 @@ vi.mock("../api/tasks-gateway", () => ({
   setTaskReportTo: vi.fn(),
   listEligibleRecipients: vi.fn(),
   uploadTaskFile: vi.fn(),
+  listEligibleAssignees: vi.fn(),
+  createTask: vi.fn(),
+  listAssignableDepartments: vi.fn(),
+  listAssignableTaskUsers: vi.fn(),
 }));
 
 vi.mock("@/features/events/api/events-gateway", () => ({
@@ -53,7 +58,10 @@ vi.mock("@/features/campaigns/api/campaigns-gateway", () => ({
     Promise.resolve({ items: [{ id: "campaign-1", name: "Citywide launch" }] }),
 }));
 
-afterEach(() => vi.resetAllMocks());
+afterEach(() => {
+  vi.resetAllMocks();
+  url.search = "";
+});
 
 const person = (id: string, first: string, last: string): TaskPerson => ({
   id,
@@ -115,7 +123,7 @@ function renderDetails(task: Task, activity: TaskActivity[] = []) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <TaskDetailsScreen taskId={task.id} />
     </QueryClientProvider>,
@@ -125,7 +133,7 @@ function renderDetails(task: Task, activity: TaskActivity[] = []) {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   usePathname: () => "/tasks",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(url.search),
 }));
 describe("task details page", () => {
   it("shows the task read-only by default with its identifier, and offers Edit only to people who may edit", async () => {
@@ -143,6 +151,32 @@ describe("task details page", () => {
     ).toBeVisible();
     expect(screen.getByText("TSK-042")).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit" })).toBeVisible();
+    expect(
+      screen.queryByRole("form", { name: "Edit task" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens straight into the edit form from the list's Edit action, only for someone who may edit", async () => {
+    url.search = "edit=1";
+    givenAccess(
+      "SUPER_ADMIN",
+      [
+        ["task.read", "ORGANIZATION"],
+        ["task.update", "ORGANIZATION"],
+      ],
+      "creator-1",
+    );
+    renderDetails(taskWith());
+    expect(
+      await screen.findByRole("form", { name: "Edit task" }),
+    ).toBeVisible();
+  });
+
+  it("ignores the edit request for someone who may not edit", async () => {
+    url.search = "edit=1";
+    givenAccess("DEPARTMENT_MEMBER", [["task.read", "SELF"]], "member-1");
+    renderDetails(taskWith());
+    await screen.findByRole("heading", { name: taskWith().title });
     expect(
       screen.queryByRole("form", { name: "Edit task" }),
     ).not.toBeInTheDocument();
@@ -173,6 +207,64 @@ describe("task details page", () => {
       name: "TSK-007 · Launch plan",
     });
     expect(link).toHaveAttribute("href", "/tasks/parent-1");
+  });
+
+  it("lets an Admin add a subtask under a task a Super Admin assigned to them", async () => {
+    givenAccess(
+      "ADMIN",
+      [
+        ["task.read", "ORGANIZATION"],
+        ["task.create", "ORGANIZATION"],
+        ["task.assign", "ORGANIZATION"],
+      ],
+      "member-1",
+    );
+    vi.mocked(gateway.listEligibleAssignees).mockResolvedValue([]);
+    renderDetails(taskWith({ parentTaskId: null }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add subtask" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "New subtask" }),
+    ).toBeVisible();
+  });
+
+  it("does not offer Add subtask to an Admin who neither created nor is assigned to the task", async () => {
+    const adminGrants: Array<[string, string]> = [
+      ["task.read", "ORGANIZATION"],
+      ["task.create", "ORGANIZATION"],
+    ];
+    givenAccess("ADMIN", adminGrants, "someone-else");
+    renderDetails(taskWith({ parentTaskId: null }));
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Add subtask" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer Add subtask under a subtask, even to Super Admin", async () => {
+    givenAccess(
+      "SUPER_ADMIN",
+      [
+        ["task.read", "ORGANIZATION"],
+        ["task.create", "ORGANIZATION"],
+      ],
+      "creator-1",
+    );
+    renderDetails(taskWith({ parentTaskId: "parent-1" }));
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Add subtask" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer Add subtask to a Department Member assignee", async () => {
+    givenAccess("DEPARTMENT_MEMBER", [["task.read", "SELF"]], "member-1");
+    renderDetails(taskWith({ parentTaskId: null }));
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Add subtask" }),
+    ).not.toBeInTheDocument();
   });
 
   it("gives review only to the designated reviewer, and needs feedback to request changes", async () => {
@@ -251,7 +343,7 @@ describe("activity sentences", () => {
     );
   });
 
-  it("renders the timeline newest first with the actor and a capitalised sentence", async () => {
+  it("renders the timeline newest first with the actor and a sentence", async () => {
     givenAccess("SUPER_ADMIN", [["task.read", "ORGANIZATION"]], "creator-1");
     renderDetails(taskWith(), [
       {
@@ -278,14 +370,19 @@ describe("activity sentences", () => {
       } as TaskActivity,
     ]);
     const timeline = await screen.findByRole("region", { name: "Activity" });
-    expect(within(timeline).getByText("Latest updates")).toBeInTheDocument();
+    expect(
+      within(timeline).getByRole("button", { name: "All" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const rows = within(timeline).getAllByRole("listitem");
-    expect(rows[0]).toHaveTextContent("Dev Admin");
-    expect(rows[0]).toHaveTextContent("Approved the work");
-    expect(rows[1]).toHaveTextContent("Marketing Manager");
+    expect(rows[0]).toHaveTextContent("Dev Admin approved the work");
     expect(rows[1]).toHaveTextContent(
-      `Changed the status from ${TASK_STATUS_LABELS.IN_PROGRESS} to ${TASK_STATUS_LABELS.UNDER_REVIEW}`,
+      `Marketing Manager changed the status from ${TASK_STATUS_LABELS.IN_PROGRESS} to ${TASK_STATUS_LABELS.UNDER_REVIEW}`,
     );
+    // "Updates" leaves out the review steps; "Review history" shows them.
+    const user = userEvent.setup();
+    await user.click(within(timeline).getByRole("button", { name: "Updates" }));
+    expect(within(timeline).getAllByRole("listitem")).toHaveLength(1);
+    expect(timeline).not.toHaveTextContent("approved the work");
   });
 });
 
@@ -310,15 +407,14 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     vi.mocked(gateway.setTaskReportTo).mockResolvedValue(taskWith());
     givenAccess(...SA);
     renderDetails(taskWith({ departmentId: "dept-1" }));
-    expect(
-      await screen.findByRole("heading", { name: "Change reviewer" }),
-    ).toBeVisible();
-    expect(screen.getByText(/Current reviewer:/)).toHaveTextContent(
-      "Alex Coordinator",
-    );
+    const people = await screen.findByRole("region", { name: "People" });
+    expect(people).toHaveTextContent("Alex Coordinator");
+    const user = userEvent.setup();
+    const toggle = within(people).getByRole("button", { name: "Change" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
     const submit = screen.getByRole("button", { name: "Change reviewer" });
     expect(submit).toBeDisabled();
-    const user = userEvent.setup();
     await user.click(screen.getByRole("combobox", { name: "New reviewer" }));
     await user.click(await screen.findByRole("option", { name: "Ola Other" }));
     expect(submit).toBeDisabled();
@@ -346,9 +442,12 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
       "admin-1",
     );
     renderDetails(taskWith());
-    await screen.findByRole("heading", { name: taskWith().title });
+    const people = await screen.findByRole("region", { name: "People" });
     expect(
-      screen.queryByRole("heading", { name: "Change reviewer" }),
+      within(people).queryByRole("button", { name: "Change" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Change reviewer" }),
     ).not.toBeInTheDocument();
   });
 
@@ -356,14 +455,58 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     givenAccess(...SA);
     renderDetails(taskWith({ status: "TODO" }));
     expect(
-      await screen.findByRole("button", { name: "Move to In progress" }),
+      await screen.findByRole("button", { name: "Start task" }),
     ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Mark blocked" })).toBeVisible();
+    // Completion only goes through submit and review.
     expect(
-      screen.getByRole("button", { name: "Move to Blocked" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Move to Completed" }),
+      screen.queryByRole("button", { name: /complete/i }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit for review" }),
+    ).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Cancel task" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: "Move back to To do" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("exposes the task's progress as a progress bar", async () => {
+    givenAccess(...SA);
+    renderDetails(taskWith({ progress: 40 }));
+    const bar = await screen.findByRole("progressbar", {
+      name: "Task progress",
+    });
+    expect(bar).toHaveAttribute("aria-valuenow", "40");
+    expect(screen.getByText("40% complete")).toBeVisible();
+  });
+
+  it("starts the task and unblocks a blocked task through the transition endpoint", async () => {
+    vi.mocked(gateway.transitionTask).mockResolvedValue(taskWith());
+    givenAccess(...SA);
+    const user = userEvent.setup();
+    const { unmount } = renderDetails(taskWith({ status: "TODO" }));
+    await user.click(await screen.findByRole("button", { name: "Start task" }));
+    await waitFor(() =>
+      expect(gateway.transitionTask).toHaveBeenCalledWith(
+        TASK_ID,
+        "IN_PROGRESS",
+      ),
+    );
+    unmount();
+    vi.mocked(gateway.transitionTask).mockClear();
+    renderDetails(taskWith({ status: "BLOCKED" }));
+    await user.click(await screen.findByRole("button", { name: "Unblock" }));
+    await waitFor(() =>
+      expect(gateway.transitionTask).toHaveBeenCalledWith(
+        TASK_ID,
+        "IN_PROGRESS",
+      ),
+    );
   });
 
   const MEMBER_ACCESS: [string, Array<[string, string]>, string] = [
@@ -441,9 +584,13 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     givenAccess(...SA);
     renderDetails(taskWith({ status: "UNDER_REVIEW" }));
     await screen.findByRole("heading", { name: taskWith().title });
-    expect(
-      screen.queryByRole("button", { name: /^Move to/ }),
-    ).not.toBeInTheDocument();
+    for (const name of [
+      "Start task",
+      "Mark blocked",
+      "More actions",
+      "Unblock",
+    ])
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   });
 
   it("opens the edit form with related pickers and saves the chosen related event", async () => {

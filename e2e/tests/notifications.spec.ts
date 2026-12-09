@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectNoWcag22AaViolations } from "../fixtures/accessibility.js";
 import { authStatePath, signInThroughUi } from "../fixtures/auth.js";
 import { queryInSchema } from "../fixtures/database.js";
+import { openTaskFromList } from "../fixtures/tasks.js";
 import { apiBaseUrl } from "../fixtures/environment.js";
 import { TEST_USER_PASSWORD } from "../fixtures/test-users.js";
 
@@ -136,24 +137,15 @@ async function assignThroughUi(
   title: string,
   assigneeName: string,
 ): Promise<void> {
-  await page.goto("/tasks");
-  // This helper navigates here twice per test; the suite's default 10s
-  // expect timeout is otherwise tight for a second full page render.
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible({
-    timeout: 20_000,
-  });
-  await page.getByRole("button", { name: title }).first().click();
-  const detail = page.getByRole("dialog");
-  await expect(detail.getByRole("heading", { name: title })).toBeVisible();
-  await detail.getByRole("combobox", { name: "Add assignee" }).click();
+  // The task's own page, opened from the Tasks list (the helper allows for a
+  // second full page render when this runs twice per test).
+  await openTaskFromList(page, title);
+  // Choosing a person adds them straight away.
+  await page.getByRole("combobox", { name: "Add assignee" }).click();
   await page.getByRole("option", { name: assigneeName, exact: true }).click();
-  await detail.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(detail.getByText(assigneeName, { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
-  // A second call on the same `page` navigates to "/tasks" again; wait for
-  // the dialog to actually finish closing first, or that same-URL
-  // navigation can race its close transition.
-  await expect(detail).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: `Remove ${assigneeName}` }),
+  ).toBeVisible();
 }
 
 test.describe("In-app notifications — end to end", () => {

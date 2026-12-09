@@ -25,14 +25,9 @@ import {
 import * as gateway from "../api/tasks-gateway";
 import { TasksRequestError } from "../api/tasks-gateway";
 import { taskKeys, useTaskMutations } from "../api/tasks-queries";
-import {
-  canCreateTasks,
-  canCreateTasksForAnyDepartment,
-} from "../lib/task-access";
-import { listCampaigns } from "@/features/campaigns/api/campaigns-gateway";
-import { listEvents } from "@/features/events/api/events-gateway";
+import { canCreateTasks } from "../lib/task-access";
 
-import { CreateTaskDialog } from "./create-task-dialog";
+import { CreateTaskDialogForAccess } from "./task-create-dialog-for-access";
 import { TaskWorkspace } from "./tasks-workspace";
 
 const PAGE_SIZE = 25;
@@ -221,50 +216,11 @@ export function TasksManager({
         }}
       />
       {canCreate ? (
-        <CreateTaskDialog
+        <CreateTaskDialogForAccess
+          access={access}
           open={createOpen}
           onOpenChange={setCreateOpen}
           departments={departments.data ?? []}
-          departmentLocked={!canCreateTasksForAnyDepartment(access)}
-          loadEligibleAssignees={(departmentId, signal) =>
-            gateway.listEligibleAssignees(departmentId, signal)
-          }
-          {...(canCreateTasksForAnyDepartment(access) &&
-          gateway.listAssignablePeople
-            ? {
-                loadAssignablePeople: (signal?: AbortSignal) =>
-                  gateway.listAssignablePeople(signal),
-              }
-            : {})}
-          loadRelatedEvents={(signal) =>
-            listEvents({ pageSize: 100 }, signal)
-              .then((page) =>
-                page.items.map((event) => ({ id: event.id, name: event.name })),
-              )
-              .catch(() => [])
-          }
-          loadRelatedCampaigns={(signal) =>
-            listCampaigns({ pageSize: 100 }, signal)
-              .then((page) =>
-                page.items.map((campaign) => ({
-                  id: campaign.id,
-                  name: campaign.name,
-                })),
-              )
-              .catch(() => [])
-          }
-          {...(access.role === "SUPER_ADMIN"
-            ? {
-                loadEligibleRecipients: (
-                  departmentId: string,
-                  signal?: AbortSignal,
-                ) => gateway.listEligibleRecipients(departmentId, signal),
-              }
-            : {})}
-          onCreate={(values) => mutations.create.mutateAsync(values)}
-          onUploadAttachment={(taskId, file) =>
-            mutations.upload.mutateAsync({ id: taskId, file })
-          }
           onCreated={() => {
             setPage(1);
             void list.refetch();

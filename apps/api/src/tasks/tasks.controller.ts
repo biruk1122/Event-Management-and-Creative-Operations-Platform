@@ -41,6 +41,7 @@ import { ListEligibleAssigneesQueryDto } from "./dto/list-eligible-assignees-que
 import { ListEligibleRecipientsQueryDto } from "./dto/list-eligible-recipients-query.dto.js";
 import { ListTaskFeedQueryDto } from "./dto/list-task-feed-query.dto.js";
 import { ListTasksQueryDto } from "./dto/list-tasks-query.dto.js";
+import { TaskSummaryQueryDto } from "./dto/task-summary-query.dto.js";
 import { ChangeTaskReviewerDto } from "./dto/change-task-reviewer.dto.js";
 import { ReviewTaskDto } from "./dto/review-task.dto.js";
 import { SubmitTaskDto } from "./dto/submit-task.dto.js";
@@ -56,6 +57,7 @@ import {
   PaginatedTaskCommentsResponse,
   PaginatedTaskReviewsResponse,
   PaginatedTasksResponse,
+  TaskSummaryResponse,
   TaskChecklistItemResponse,
   TaskCommentResponse,
   TaskAssignablePeopleResponse,
@@ -101,6 +103,20 @@ export class TasksController {
     @Query() query: ListTasksQueryDto,
   ): Promise<PaginatedTasksResponse> {
     return this.tasks.list(actingUserId(request), query);
+  }
+
+  @Get("summary")
+  @RequirePermissions("task.read")
+  @ApiOperation({
+    summary:
+      "Overview counts (per status, overdue, due this week) over the caller's visible tasks",
+  })
+  @ApiOkResponse({ type: TaskSummaryResponse })
+  async summary(
+    @Req() request: RequestWithContext,
+    @Query() query: TaskSummaryQueryDto,
+  ): Promise<TaskSummaryResponse> {
+    return this.tasks.summary(actingUserId(request), query);
   }
 
   @Post()

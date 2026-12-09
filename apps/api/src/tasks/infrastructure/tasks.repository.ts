@@ -115,9 +115,70 @@ export interface ListTasksInput {
   overdue?: boolean;
   relatedEventId?: string;
   needsAttention?: boolean;
-  sort: "updated" | "due" | "start";
+  sort: "updated" | "due" | "start" | "priority" | "created";
   page: number;
   pageSize: number;
+}
+
+/** The scope of the task-list overview counts: the caller's visible tasks,
+ * optionally narrowed to one department or connected workspace. */
+export interface TaskSummaryInput {
+  visibility: TaskVisibility;
+  departmentId?: string;
+  workspaceId?: string;
+  /** "Now" and the end of the current week, both from the service clock. */
+  now: Date;
+  weekEnd: Date;
+}
+
+export interface TaskSummaryRecord {
+  total: number;
+  byStatus: Record<TaskStatus, number>;
+  overdue: number;
+  dueThisWeek: number;
+  departments: number;
+}
+
+const OPEN_STATUSES = { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] };
+
+/**
+ * Search matches the title, the description, the TSK-### identifier (with
+ * or without the prefix and leading zeros) and any assignee's name or email.
+ */
+function searchWhere(search: string): Prisma.TaskWhereInput {
+  const alternatives: Prisma.TaskWhereInput[] = [
+    { title: { contains: search, mode: "insensitive" } },
+    { description: { contains: search, mode: "insensitive" } },
+    {
+      assignments: {
+        some: {
+          user: {
+            OR: [
+              { firstName: { contains: search, mode: "insensitive" } },
+              { lastName: { contains: search, mode: "insensitive" } },
+              { email: { contains: search, mode: "insensitive" } },
+            ],
+          },
+        },
+      },
+    },
+  ];
+  const [first, last, ...rest] = search.split(/\s+/).filter(Boolean);
+  if (first && last && rest.length === 0) {
+    alternatives.push({
+      assignments: {
+        some: {
+          user: {
+            firstName: { contains: first, mode: "insensitive" },
+            lastName: { contains: last, mode: "insensitive" },
+          },
+        },
+      },
+    });
+  }
+  const identifier = /^(?:tsk-?)?(\d{1,9})$/i.exec(search);
+  if (identifier) alternatives.push({ taskNumber: Number(identifier[1]) });
+  return { OR: alternatives };
 }
 
 export interface CreateTaskInput {
@@ -484,6 +545,7 @@ export class TasksRepository {
       AND: [
         visibleWhere(input.visibility),
         ...scheduleConditions,
+        ...(input.search ? [searchWhere(input.search)] : []),
         ...(input.overdue
           ? [
               {
@@ -522,21 +584,22 @@ export class TasksRepository {
         : {}),
       ...(input.createdById ? { createdById: input.createdById } : {}),
       ...(input.reportToId ? { reportToId: input.reportToId } : {}),
-      ...(input.search
-        ? {
-            OR: [
-              { title: { contains: input.search, mode: "insensitive" } },
-              { description: { contains: input.search, mode: "insensitive" } },
-            ],
-          }
-        : {}),
     };
     const orderBy: Prisma.TaskOrderByWithRelationInput[] =
       input.sort === "due"
         ? [{ dueAt: { sort: "asc", nulls: "last" } }, { id: "asc" }]
         : input.sort === "start"
           ? [{ startAt: { sort: "asc", nulls: "last" } }, { id: "asc" }]
-          : [{ updatedAt: "desc" }, { id: "desc" }];
+          : input.sort === "priority"
+            ? // Enum order is LOW..URGENT, so descending puts Urgent first.
+              [
+                { priority: "desc" },
+                { dueAt: { sort: "asc", nulls: "last" } },
+                { id: "asc" },
+              ]
+            : input.sort === "created"
+              ? [{ createdAt: "desc" }, { id: "desc" }]
+              : [{ updatedAt: "desc" }, { id: "desc" }];
     const [items, total] = await Promise.all([
       this.db.task.findMany({
         where,
@@ -548,6 +611,49 @@ export class TasksRepository {
       this.db.task.count({ where }),
     ]);
     return { items: items.map(toTaskRecord), total };
+  }
+
+  /** Overview counts for the task list, under the same visibility as `list`. */
+  async summary(input: TaskSummaryInput): Promise<TaskSummaryRecord> {
+    const where: Prisma.TaskWhereInput = {
+      AND: [visibleWhere(input.visibility)],
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+    };
+    const [statuses, overdue, dueThisWeek, departments] = await Promise.all([
+      this.db.task.groupBy({ by: ["status"], where, _count: { _all: true } }),
+      this.db.task.count({
+        where: {
+          AND: [where, { status: OPEN_STATUSES, dueAt: { lt: input.now } }],
+        },
+      }),
+      this.db.task.count({
+        where: {
+          AND: [
+            where,
+            {
+              status: OPEN_STATUSES,
+              dueAt: { gte: input.now, lt: input.weekEnd },
+            },
+          ],
+        },
+      }),
+      this.db.task.groupBy({
+        by: ["departmentId"],
+        where: { AND: [where, { departmentId: { not: null } }] },
+      }),
+    ]);
+    const byStatus = Object.fromEntries(
+      Object.values(TaskStatus).map((status) => [status, 0]),
+    ) as Record<TaskStatus, number>;
+    for (const row of statuses) byStatus[row.status] = row._count._all;
+    return {
+      total: statuses.reduce((sum, row) => sum + row._count._all, 0),
+      byStatus,
+      overdue,
+      dueThisWeek,
+      departments: departments.length,
+    };
   }
 
   async findById(id: string): Promise<TaskRecord | null> {

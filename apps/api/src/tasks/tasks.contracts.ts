@@ -253,6 +253,47 @@ export class PaginatedTasksResponse {
   total!: number;
 }
 
+/** Task counts per status, as shown on the task list overview. */
+export class TaskStatusCounts {
+  @ApiProperty({ minimum: 0 }) TODO!: number;
+  @ApiProperty({ minimum: 0 }) IN_PROGRESS!: number;
+  @ApiProperty({ minimum: 0 }) UNDER_REVIEW!: number;
+  @ApiProperty({ minimum: 0 }) BLOCKED!: number;
+  @ApiProperty({ minimum: 0 }) COMPLETED!: number;
+  @ApiProperty({ minimum: 0 }) CANCELLED!: number;
+}
+
+/**
+ * Overview counts for the task list, over every task the caller may read
+ * (the same visibility as the list), regardless of the list's filters.
+ */
+export class TaskSummaryResponse {
+  @ApiProperty({ minimum: 0 })
+  total!: number;
+
+  @ApiProperty({ type: TaskStatusCounts })
+  byStatus!: TaskStatusCounts;
+
+  @ApiProperty({
+    minimum: 0,
+    description: "Open tasks whose deadline has passed.",
+  })
+  overdue!: number;
+
+  @ApiProperty({
+    minimum: 0,
+    description:
+      "Open tasks due from now until the end of this week (Sunday, East Africa Time).",
+  })
+  dueThisWeek!: number;
+
+  @ApiProperty({
+    minimum: 0,
+    description: "Distinct departments among the counted tasks.",
+  })
+  departments!: number;
+}
+
 export class TaskCommentResponse {
   @ApiProperty({ format: "uuid" })
   id!: string;

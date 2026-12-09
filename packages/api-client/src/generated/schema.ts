@@ -4544,6 +4544,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/summary": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Overview counts (per status, overdue, due this week) over the caller's visible tasks */
+    get: operations["Tasks_summary_v1"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/{id}": {
     parameters: {
       query?: never;
@@ -10412,10 +10429,28 @@ export interface components {
       reviewedAt: string;
       reviewer: components["schemas"]["TaskPersonSummary"] | null;
     };
+    TaskStatusCounts: {
+      BLOCKED: number;
+      CANCELLED: number;
+      COMPLETED: number;
+      IN_PROGRESS: number;
+      TODO: number;
+      UNDER_REVIEW: number;
+    };
     TaskSubtaskSummaryResponse: {
       completed: number;
       overdue: number;
       remaining: number;
+      total: number;
+    };
+    TaskSummaryResponse: {
+      byStatus: components["schemas"]["TaskStatusCounts"];
+      /** @description Distinct departments among the counted tasks. */
+      departments: number;
+      /** @description Open tasks due from now until the end of this week (Sunday, East Africa Time). */
+      dueThisWeek: number;
+      /** @description Open tasks whose deadline has passed. */
+      overdue: number;
       total: number;
     };
     TeamDepartmentSummary: {
@@ -29183,6 +29218,7 @@ export interface operations {
         reportToId?: string;
         /** @description Only subtasks created from this higher-level task. */
         parentTaskId?: string;
+        /** @description Matches the title, description, TSK-### identifier, or an assignee's name or email. */
         search?: string;
         scheduledFrom?: string;
         scheduledTo?: string;
@@ -29194,7 +29230,7 @@ export interface operations {
         needsAttention?: boolean;
         /** @description Only tasks with no eligible designated reviewer ("Reviewer needed"). Super Admin resolves them with the reviewer change action. */
         reviewerUnresolved?: boolean;
-        sort?: "UPDATED" | "DUE_AT" | "START_AT";
+        sort?: "UPDATED" | "DUE_AT" | "START_AT" | "PRIORITY" | "CREATED";
         page?: components["schemas"]["Object"];
         pageSize?: components["schemas"]["Object"];
       };
@@ -29421,6 +29457,55 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TaskEligibleAssigneesResponse"];
+        };
+      };
+      /** @description Invalid request fields, owner, progress, or schedule */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description Missing permission, outside the resolved scope, or invalid CSRF token */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  Tasks_summary_v1: {
+    parameters: {
+      query?: {
+        departmentId?: string;
+        workspaceId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskSummaryResponse"];
         };
       };
       /** @description Invalid request fields, owner, progress, or schedule */
