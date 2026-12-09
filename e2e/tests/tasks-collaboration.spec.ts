@@ -189,9 +189,7 @@ test.describe("Task assignment and collaboration — end to end", () => {
         memberPage.getByText(filename, { exact: true }),
       ).toBeVisible();
 
-      await memberPage
-        .getByRole("button", { name: "Move to In progress" })
-        .click();
+      await memberPage.getByRole("button", { name: "Start task" }).click();
       await expect(
         memberPage.getByRole("button", { name: "Submit for review" }),
       ).toBeVisible();

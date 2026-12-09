@@ -47,7 +47,7 @@ test.describe("Task details page — end to end", () => {
 
     // Read-only by default: the edit form is absent until Edit is chosen.
     await expect(page.getByRole("form", { name: "Edit task" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
     const form = page.getByRole("form", { name: "Edit task" });
     await expect(form).toBeVisible();
 

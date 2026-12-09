@@ -44,6 +44,8 @@ vi.mock("../api/tasks-gateway", () => ({
   uploadTaskFile: vi.fn(),
   listEligibleAssignees: vi.fn(),
   createTask: vi.fn(),
+  listAssignableDepartments: vi.fn(),
+  listAssignableTaskUsers: vi.fn(),
 }));
 
 vi.mock("@/features/events/api/events-gateway", () => ({
@@ -121,7 +123,7 @@ function renderDetails(task: Task, activity: TaskActivity[] = []) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <TaskDetailsScreen taskId={task.id} />
     </QueryClientProvider>,
@@ -341,7 +343,7 @@ describe("activity sentences", () => {
     );
   });
 
-  it("renders the timeline newest first with the actor and a capitalised sentence", async () => {
+  it("renders the timeline newest first with the actor and a sentence", async () => {
     givenAccess("SUPER_ADMIN", [["task.read", "ORGANIZATION"]], "creator-1");
     renderDetails(taskWith(), [
       {
@@ -368,14 +370,19 @@ describe("activity sentences", () => {
       } as TaskActivity,
     ]);
     const timeline = await screen.findByRole("region", { name: "Activity" });
-    expect(within(timeline).getByText("Latest updates")).toBeInTheDocument();
+    expect(
+      within(timeline).getByRole("button", { name: "All" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const rows = within(timeline).getAllByRole("listitem");
-    expect(rows[0]).toHaveTextContent("Dev Admin");
-    expect(rows[0]).toHaveTextContent("Approved the work");
-    expect(rows[1]).toHaveTextContent("Marketing Manager");
+    expect(rows[0]).toHaveTextContent("Dev Admin approved the work");
     expect(rows[1]).toHaveTextContent(
-      `Changed the status from ${TASK_STATUS_LABELS.IN_PROGRESS} to ${TASK_STATUS_LABELS.UNDER_REVIEW}`,
+      `Marketing Manager changed the status from ${TASK_STATUS_LABELS.IN_PROGRESS} to ${TASK_STATUS_LABELS.UNDER_REVIEW}`,
     );
+    // "Updates" leaves out the review steps; "Review history" shows them.
+    const user = userEvent.setup();
+    await user.click(within(timeline).getByRole("button", { name: "Updates" }));
+    expect(within(timeline).getAllByRole("listitem")).toHaveLength(1);
+    expect(timeline).not.toHaveTextContent("approved the work");
   });
 });
 
@@ -400,15 +407,14 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     vi.mocked(gateway.setTaskReportTo).mockResolvedValue(taskWith());
     givenAccess(...SA);
     renderDetails(taskWith({ departmentId: "dept-1" }));
-    expect(
-      await screen.findByRole("heading", { name: "Change reviewer" }),
-    ).toBeVisible();
-    expect(screen.getByText(/Current reviewer:/)).toHaveTextContent(
-      "Alex Coordinator",
-    );
+    const people = await screen.findByRole("region", { name: "People" });
+    expect(people).toHaveTextContent("Alex Coordinator");
+    const user = userEvent.setup();
+    const toggle = within(people).getByRole("button", { name: "Change" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
     const submit = screen.getByRole("button", { name: "Change reviewer" });
     expect(submit).toBeDisabled();
-    const user = userEvent.setup();
     await user.click(screen.getByRole("combobox", { name: "New reviewer" }));
     await user.click(await screen.findByRole("option", { name: "Ola Other" }));
     expect(submit).toBeDisabled();
@@ -436,9 +442,12 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
       "admin-1",
     );
     renderDetails(taskWith());
-    await screen.findByRole("heading", { name: taskWith().title });
+    const people = await screen.findByRole("region", { name: "People" });
     expect(
-      screen.queryByRole("heading", { name: "Change reviewer" }),
+      within(people).queryByRole("button", { name: "Change" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Change reviewer" }),
     ).not.toBeInTheDocument();
   });
 
@@ -446,14 +455,48 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     givenAccess(...SA);
     renderDetails(taskWith({ status: "TODO" }));
     expect(
-      await screen.findByRole("button", { name: "Move to In progress" }),
+      await screen.findByRole("button", { name: "Start task" }),
     ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Mark blocked" })).toBeVisible();
+    // Completion only goes through submit and review.
     expect(
-      screen.getByRole("button", { name: "Move to Blocked" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Move to Completed" }),
+      screen.queryByRole("button", { name: /complete/i }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit for review" }),
+    ).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Cancel task" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: "Move back to To do" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("starts the task and unblocks a blocked task through the transition endpoint", async () => {
+    vi.mocked(gateway.transitionTask).mockResolvedValue(taskWith());
+    givenAccess(...SA);
+    const user = userEvent.setup();
+    const { unmount } = renderDetails(taskWith({ status: "TODO" }));
+    await user.click(await screen.findByRole("button", { name: "Start task" }));
+    await waitFor(() =>
+      expect(gateway.transitionTask).toHaveBeenCalledWith(
+        TASK_ID,
+        "IN_PROGRESS",
+      ),
+    );
+    unmount();
+    vi.mocked(gateway.transitionTask).mockClear();
+    renderDetails(taskWith({ status: "BLOCKED" }));
+    await user.click(await screen.findByRole("button", { name: "Unblock" }));
+    await waitFor(() =>
+      expect(gateway.transitionTask).toHaveBeenCalledWith(
+        TASK_ID,
+        "IN_PROGRESS",
+      ),
+    );
   });
 
   const MEMBER_ACCESS: [string, Array<[string, string]>, string] = [
@@ -531,9 +574,13 @@ describe("stage 1 - reviewer change, status moves, edit, attachments", () => {
     givenAccess(...SA);
     renderDetails(taskWith({ status: "UNDER_REVIEW" }));
     await screen.findByRole("heading", { name: taskWith().title });
-    expect(
-      screen.queryByRole("button", { name: /^Move to/ }),
-    ).not.toBeInTheDocument();
+    for (const name of [
+      "Start task",
+      "Mark blocked",
+      "More actions",
+      "Unblock",
+    ])
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   });
 
   it("opens the edit form with related pickers and saves the chosen related event", async () => {

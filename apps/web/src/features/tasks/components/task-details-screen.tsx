@@ -3,33 +3,44 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Route } from "next";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Check,
-  GitBranch,
-  History,
-  ListChecks,
-  MessageSquare,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Ban,
+  Building2,
+  CalendarDays,
+  ChevronsUp,
+  CircleAlert,
+  Equal,
+  Link2,
+  ListTodo,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   Plus,
-  RefreshCw,
-  Send,
-  Undo2,
-  UserCog,
-  UserMinus,
-  UserPlus,
-  type LucideIcon,
+  Upload,
+  UserRound,
 } from "lucide-react";
 
 import { Alert, AlertTitle } from "@/components/ui/alert";
-import { BackButton } from "@/features/navigation/components/back-button";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -39,11 +50,14 @@ import {
 } from "@/components/ui/select";
 import { useCurrentAccess } from "@/features/auth/api/access-queries";
 import type { CurrentAccess } from "@/features/auth/api/access-queries";
-
-import * as gateway from "../api/tasks-gateway";
-import { AttachmentDropzone } from "@/components/ui/attachment-dropzone";
 import { listCampaigns } from "@/features/campaigns/api/campaigns-gateway";
 import { listEvents } from "@/features/events/api/events-gateway";
+import {
+  hasInAppPrevious,
+  readTrail,
+} from "@/features/navigation/lib/navigation-trail";
+
+import * as gateway from "../api/tasks-gateway";
 import { taskKeys, useTaskMutations } from "../api/tasks-queries";
 import {
   canActOnAssignedTask,
@@ -55,28 +69,52 @@ import {
   isReadOnlyTask,
 } from "../lib/task-access";
 import { attachmentProblem } from "../lib/task-attachments";
+import {
+  clockTime,
+  dateAndTime,
+  sameEatDay,
+  shortDate,
+  weekdayDate,
+} from "../lib/task-details-format";
+import { avatarTone, personInitials, taskDueInfo } from "../lib/task-list-view";
 import { ASSIGNEE_TRANSITION_TARGETS } from "../lib/task-transitions";
 import {
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   TASK_TYPE_LABELS,
   TASK_TYPES,
-  dateLabel,
   personName,
-  scheduleLabel,
   type ManagedFile,
   type Task,
   type TaskActivity,
   type TaskComment,
+  type TaskPerson,
   type TaskPriority,
+  type TaskStatus,
   type TaskType,
 } from "../lib/tasks-types";
 
-import { ChecklistSection } from "./checklist-section";
 import { CreateTaskDialog } from "./create-task-dialog";
+import { TaskCheckpointsCard } from "./task-checkpoints-card";
+import styles from "./task-details.module.css";
 
 const PRIORITIES = Object.keys(TASK_PRIORITY_LABELS) as TaskPriority[];
 const NO_RELATED = "__none__";
+
+/** The design's four-step workflow; review and completion go through submit
+ * and the reviewer, so the stepper only shows where the task is. */
+const STEPS: ReadonlyArray<{ label: string; statuses: TaskStatus[] }> = [
+  { label: "To do", statuses: ["TODO"] },
+  { label: "In progress", statuses: ["IN_PROGRESS"] },
+  { label: "In review", statuses: ["UNDER_REVIEW"] },
+  { label: "Done", statuses: ["COMPLETED"] },
+];
+
+const REVIEW_ACTIVITY = new Set<string>([
+  "SUBMITTED_FOR_REVIEW",
+  "REVIEW_RECORDED",
+  "REPORT_TO_CHANGED",
+]);
 
 export function TaskDetailsScreen({ taskId }: { taskId: string }) {
   const access = useCurrentAccess();
@@ -131,6 +169,13 @@ function LoadedTaskDetails({
       gateway.listTasks({ parentTaskId: taskId, pageSize: 100 }, signal),
     retry: false,
   });
+  const departments = useQuery({
+    queryKey: [...keys.all, "assignable-departments"],
+    queryFn: ({ signal }) => gateway.listAssignableDepartments(signal),
+    enabled: hasGrant(access, "department.read"),
+    retry: false,
+    staleTime: 60_000,
+  });
   const mutations = useTaskMutations(access);
   // The task list's Edit action links here with `?edit=1`; the form still
   // only opens for someone allowed to edit the task.
@@ -139,6 +184,18 @@ function LoadedTaskDetails({
   const [actionError, setActionError] = useState<string | null>(null);
   const [completionNote, setCompletionNote] = useState("");
   const [subtaskCreateOpen, setSubtaskCreateOpen] = useState(false);
+  const editRef = useRef<HTMLElement>(null);
+
+  const departmentNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const department of departments.data ?? [])
+      names.set(department.id, department.name);
+    if (access.department)
+      names.set(access.department.id, access.department.name);
+    for (const overseen of access.overseenDepartments ?? [])
+      names.set(overseen.id, overseen.name);
+    return names;
+  }, [departments.data, access.department, access.overseenDepartments]);
 
   if (details.isPending) {
     return (
@@ -164,11 +221,20 @@ function LoadedTaskDetails({
   const readOnly = isReadOnlyTask(access, task);
   const canEdit = creatorGatedFor(access, "task.update")(task);
   const canAddSubtask = canCreateSubtaskFor(access, task);
+  const canUpload = !readOnly && hasGrant(access, "task.attachment.create");
   // Status moves follow the server's lifecycle table: only the moves valid
   // from the current status, and only for people allowed to move the task.
   const statusMoves = canActOnAssignedTask(access, "task.update_status")(task)
     ? ASSIGNEE_TRANSITION_TARGETS[task.status]
     : [];
+  const canStart =
+    task.status === "TODO" && statusMoves.includes("IN_PROGRESS");
+  const canResume =
+    task.status === "BLOCKED" && statusMoves.includes("IN_PROGRESS");
+  const canBlock = statusMoves.includes("BLOCKED");
+  const canBackToTodo =
+    task.status === "BLOCKED" && statusMoves.includes("TODO");
+  const canCancel = statusMoves.includes("CANCELLED");
   const canSubmit =
     task.status === "IN_PROGRESS" &&
     canActOnAssignedTask(access, "task.submit")(task);
@@ -188,6 +254,16 @@ function LoadedTaskDetails({
     !assignedToViewer &&
     designatedReviewer === viewerId;
 
+  const departmentName = task.departmentId
+    ? (departmentNames.get(task.departmentId) ?? "Department")
+    : task.workspaceId
+      ? "Workspace"
+      : "No department";
+  const due = taskDueInfo(task, new Date());
+  const items = task.checklistItems;
+  const doneItems = items.filter((item) => item.completed).length;
+  const viewer = viewerPerson(task, viewerId);
+
   async function run(action: () => Promise<unknown>) {
     setActionError(null);
     try {
@@ -201,52 +277,126 @@ function LoadedTaskDetails({
     }
   }
 
+  function moveTo(status: TaskStatus) {
+    void run(() => mutations.transition.mutateAsync({ id: task.id, status }));
+  }
+
+  function openEditor() {
+    setEditing(true);
+    requestAnimationFrame(() =>
+      editRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }),
+    );
+  }
+
   return (
-    <article className="space-y-10">
-      <BackButton fallbackHref="/tasks" />
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className="font-mono">
-            {task.identifier}
-          </Badge>
-          <Badge variant="secondary">{TASK_STATUS_LABELS[task.status]}</Badge>
-          <Badge variant="outline">
-            {TASK_PRIORITY_LABELS[task.priority]} priority
-          </Badge>
-          <Badge variant="outline">{TASK_TYPE_LABELS[task.type]}</Badge>
-          {task.reviewerUnresolved ? (
-            <Badge variant="destructive">Reviewer needed</Badge>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <h1 className="min-w-0 text-3xl font-semibold tracking-tight wrap-anywhere">
-            {task.title}
-          </h1>
-          <div className="flex flex-wrap gap-2">
-            {statusMoves.map((status) => (
-              <Button
-                key={status}
-                variant="outline"
-                onClick={() =>
-                  void run(() =>
-                    mutations.transition.mutateAsync({ id: task.id, status }),
-                  )
-                }
+    <article className={styles.page}>
+      <BackRow />
+
+      <section aria-labelledby="task-title" className={styles.hero}>
+        <div className={styles.heroTop}>
+          <div className={styles.heroMain}>
+            <div className={styles.chips}>
+              <span className={styles.idChip}>{task.identifier}</span>
+              <StatusChip status={task.status} />
+              <span className={styles.chip} data-tone={task.priority}>
+                <PriorityIcon priority={task.priority} />
+                {TASK_PRIORITY_LABELS[task.priority]} priority
+              </span>
+              <span className={styles.chip} data-tone="type">
+                {TASK_TYPE_LABELS[task.type]}
+              </span>
+              {task.reviewerUnresolved ? (
+                <span className={styles.chip} data-tone="alert">
+                  Reviewer needed
+                </span>
+              ) : null}
+            </div>
+            <h1 id="task-title" className={styles.title}>
+              {task.title}
+            </h1>
+            <p className={styles.meta}>
+              Created by{" "}
+              <strong>
+                {task.createdBy ? personName(task.createdBy) : "Unknown"}
+              </strong>{" "}
+              on {shortDate(task.createdAt)} · Last updated{" "}
+              {sameEatDay(task.updatedAt, new Date().toISOString())
+                ? clockTime(task.updatedAt)
+                : dateAndTime(task.updatedAt)}
+            </p>
+            {task.parentTask ? (
+              <p className={styles.meta}>
+                Subtask of{" "}
+                <Link href={`/tasks/${task.parentTask.id}` as Route}>
+                  {task.parentTask.identifier} · {task.parentTask.title}
+                </Link>
+              </p>
+            ) : null}
+          </div>
+          <div className={styles.heroActions}>
+            {canEdit && !editing ? (
+              <button
+                type="button"
+                className={styles.ghostButton}
+                onClick={openEditor}
               >
-                Move to {TASK_STATUS_LABELS[status]}
-              </Button>
-            ))}
+                <Pencil aria-hidden="true" className="size-4" />
+                Edit
+              </button>
+            ) : null}
             {canAccept ? (
-              <Button
+              <button
+                type="button"
+                className={styles.ghostButton}
                 onClick={() =>
                   void run(() => mutations.accept.mutateAsync(task.id))
                 }
               >
                 Accept task
-              </Button>
+              </button>
+            ) : null}
+            {canBlock ? (
+              <button
+                type="button"
+                className={styles.ghostButton}
+                onClick={() => moveTo("BLOCKED")}
+              >
+                <Ban aria-hidden="true" className="size-4" />
+                Mark blocked
+              </button>
+            ) : null}
+            {canCancel || canBackToTodo ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className={styles.iconButton}
+                    aria-label="More actions"
+                  >
+                    <MoreHorizontal
+                      aria-hidden="true"
+                      className="size-[18px]"
+                    />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {canBackToTodo ? (
+                    <DropdownMenuItem onSelect={() => moveTo("TODO")}>
+                      Move back to To do
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canCancel ? (
+                    <DropdownMenuItem onSelect={() => moveTo("CANCELLED")}>
+                      Cancel task
+                    </DropdownMenuItem>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
             {canSubmit ? (
-              <Button
+              <button
+                type="button"
+                className={styles.primaryButton}
                 onClick={() =>
                   void run(async () => {
                     await mutations.submit.mutateAsync({
@@ -258,22 +408,63 @@ function LoadedTaskDetails({
                 }
               >
                 Submit for review
-              </Button>
-            ) : null}
-            {canEdit && !editing ? (
-              <Button variant="outline" onClick={() => setEditing(true)}>
-                Edit
-              </Button>
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </button>
+            ) : canStart ? (
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={() => moveTo("IN_PROGRESS")}
+              >
+                Start task
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </button>
             ) : null}
           </div>
         </div>
+
+        {actionError ? (
+          <p role="alert" className={styles.error}>
+            {actionError}
+          </p>
+        ) : null}
+
+        {task.status === "BLOCKED" ? (
+          <div role="status" className={styles.banner}>
+            <span>
+              <CircleAlert aria-hidden="true" className="size-[18px]" />
+              This task is blocked. Add a comment so the reviewer knows what is
+              holding it up.
+            </span>
+            {canResume ? (
+              <button
+                type="button"
+                className={styles.bannerButton}
+                onClick={() => moveTo("IN_PROGRESS")}
+              >
+                Unblock
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {task.status === "CANCELLED" ? (
+          <div role="status" className={styles.banner} data-tone="muted">
+            <span>
+              <Ban aria-hidden="true" className="size-[18px]" />
+              This task was cancelled.
+            </span>
+          </div>
+        ) : null}
+
         {canSubmit ? (
-          <div className="max-w-xl space-y-1">
-            <Label htmlFor="task-completion-note">
-              Final note for the reviewer (optional)
-            </Label>
-            <Textarea
+          <div className={styles.noteField}>
+            <label htmlFor="task-completion-note" className={styles.fieldLabel}>
+              Final note for the reviewer <span>(optional)</span>
+            </label>
+            <textarea
               id="task-completion-note"
+              className={styles.textarea}
+              rows={3}
               value={completionNote}
               maxLength={5000}
               onChange={(event) => setCompletionNote(event.target.value)}
@@ -281,327 +472,565 @@ function LoadedTaskDetails({
             />
           </div>
         ) : null}
+
         {task.completionNote || task.completedAt ? (
-          <section
-            aria-label="Completion"
-            className="bg-card max-w-xl space-y-1 rounded-xl border p-4 text-sm"
-          >
+          <section aria-label="Completion" className={styles.completion}>
             {task.completedAt ? (
-              <p className="font-medium">
-                Completed {activityTime(task.completedAt)}
-              </p>
+              <p>Completed {dateAndTime(task.completedAt)}</p>
             ) : null}
             {task.completionNote ? (
-              <p className="text-muted-foreground wrap-anywhere whitespace-pre-wrap">
-                Final note: {task.completionNote}
-              </p>
+              <p>Final note: {task.completionNote}</p>
             ) : null}
           </section>
         ) : null}
-        <div className="text-muted-foreground flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-          <span>
-            Assigned to{" "}
-            <span className="text-foreground font-medium">
-              {task.assignees.length > 0
-                ? task.assignees.map((person) => personName(person)).join(", ")
-                : "Nobody yet"}
+
+        <Stepper status={task.status} />
+
+        <div className={styles.facts}>
+          <div className={styles.fact}>
+            {task.assignees[0] ? (
+              <Avatar person={task.assignees[0]} size="lg" />
+            ) : (
+              <span className={styles.factIcon} aria-hidden="true">
+                <UserRound className="size-5" />
+              </span>
+            )}
+            <span className={styles.factText}>
+              <span className={styles.label}>Assignee</span>
+              <span className={styles.factValue}>
+                {task.assignees[0]
+                  ? personName(task.assignees[0])
+                  : "Nobody yet"}
+              </span>
+              {task.assignees.length > 1 ? (
+                <span className={styles.factDetail}>
+                  +{task.assignees.length - 1} more
+                </span>
+              ) : null}
             </span>
-          </span>
-          <span>
-            Created by{" "}
-            <span className="text-foreground font-medium">
-              {task.createdBy ? personName(task.createdBy) : "Unknown"}
+          </div>
+          <div className={styles.fact}>
+            <span className={styles.factIcon} aria-hidden="true">
+              <Building2 className="size-5" />
             </span>
-          </span>
-          <span>{scheduleLabel(task)}</span>
-        </div>
-        {task.parentTask ? (
-          <p className="text-muted-foreground text-sm">
-            Subtask of{" "}
-            <Link
-              href={`/tasks/${task.parentTask.id}` as Route}
-              className="text-foreground underline underline-offset-4"
+            <span className={styles.factText}>
+              <span className={styles.label}>Department</span>
+              <span className={styles.factValue}>{departmentName}</span>
+            </span>
+          </div>
+          <div className={styles.fact}>
+            <span
+              className={styles.factIcon}
+              data-tone={due.tone}
+              aria-hidden="true"
             >
-              {task.parentTask.identifier} · {task.parentTask.title}
-            </Link>
-          </p>
-        ) : null}
-        {actionError ? (
-          <p role="alert" className="text-destructive text-sm">
-            {actionError}
-          </p>
-        ) : null}
-      </header>
+              <CalendarDays className="size-5" />
+            </span>
+            <span className={styles.factText}>
+              <span className={styles.label}>Deadline</span>
+              <span className={styles.factValue}>
+                {task.dueAt ? weekdayDate(task.dueAt) : "No deadline"}
+              </span>
+              {due.detail ? (
+                <span className={styles.factDetail} data-tone={due.tone}>
+                  {due.detail}
+                </span>
+              ) : null}
+            </span>
+          </div>
+          <div className={styles.fact}>
+            <ProgressRing percent={task.progress} />
+            <span className={styles.factText}>
+              <span className={styles.label}>Progress</span>
+              <span className={styles.factValue}>
+                {task.progress === null
+                  ? "Not tracked"
+                  : `${task.progress}% complete`}
+              </span>
+              <span className={styles.factDetail}>
+                {task.subtaskSummary
+                  ? `${task.subtaskSummary.completed} of ${task.subtaskSummary.total} subtasks done`
+                  : `${doneItems} of ${items.length} checkpoints`}
+              </span>
+            </span>
+          </div>
+        </div>
+      </section>
 
       {editing && canEdit ? (
-        <TaskEditForm
-          task={task}
-          busy={mutations.update.isPending}
-          onCancel={() => setEditing(false)}
-          onSave={(values) =>
-            run(async () => {
-              await mutations.update.mutateAsync({ id: task.id, ...values });
-              setEditing(false);
-            })
-          }
-        />
+        <section
+          ref={editRef}
+          aria-labelledby="edit-heading"
+          className={styles.card}
+        >
+          <h2 id="edit-heading" className={styles.cardTitle}>
+            Edit task
+          </h2>
+          <TaskEditForm
+            task={task}
+            busy={mutations.update.isPending}
+            onCancel={() => setEditing(false)}
+            onSave={(values) =>
+              run(async () => {
+                await mutations.update.mutateAsync({ id: task.id, ...values });
+                setEditing(false);
+              })
+            }
+          />
+        </section>
       ) : null}
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-6">
-          <Panel>
-            <h2 className="text-muted-foreground mb-2 text-xs font-semibold tracking-wide uppercase">
-              Description
-            </h2>
-            <p className="text-sm whitespace-pre-line">
+      <div className={styles.columns}>
+        <div className={styles.column}>
+          <section
+            aria-labelledby="description-heading"
+            className={styles.card}
+          >
+            <div className={styles.cardHead}>
+              <h2 id="description-heading" className={styles.cardTitle}>
+                Description
+              </h2>
+              {canEdit && !editing ? (
+                <button
+                  type="button"
+                  className={styles.textButton}
+                  aria-label="Edit description"
+                  onClick={openEditor}
+                >
+                  Edit
+                </button>
+              ) : null}
+            </div>
+            <p className={styles.description}>
               {task.description ?? "No description was provided for this task."}
             </p>
-          </Panel>
+          </section>
 
-          <Panel>
-            <ChecklistSection
-              task={task}
-              items={task.checklistItems}
-              busy={mutations.addChecklistItem.isPending}
-              actions={{
-                canEditItems: canEdit || assignedToViewer,
-                canToggleItems: canActOnAssignedTask(
-                  access,
-                  "task.update_progress",
-                )(task),
-                currentUserId: viewerId,
-                canManageUnattributedItems:
-                  !readOnly && hasGrant(access, "task.update"),
-                addItem: (description) =>
-                  mutations.addChecklistItem.mutateAsync({
-                    id: task.id,
-                    description,
-                  }),
-                removeItem: (itemId) =>
-                  mutations.removeChecklistItem.mutateAsync({
-                    id: task.id,
-                    itemId,
-                  }),
-                reorderItems: (orderedItemIds) =>
-                  mutations.reorderChecklistItems.mutateAsync({
-                    id: task.id,
-                    orderedItemIds,
-                  }),
-                toggleItem: (itemId, completed) =>
-                  mutations.toggleChecklistItem.mutateAsync({
-                    id: task.id,
-                    itemId,
-                    completed,
-                  }),
-              }}
-            />
-          </Panel>
+          <TaskCheckpointsCard
+            items={items}
+            fromSubtasks={Boolean(task.subtaskSummary)}
+            busy={mutations.addChecklistItem.isPending}
+            actions={{
+              canEditItems: canEdit || assignedToViewer,
+              canToggleItems: canActOnAssignedTask(
+                access,
+                "task.update_progress",
+              )(task),
+              currentUserId: viewerId,
+              canManageUnattributedItems:
+                !readOnly && hasGrant(access, "task.update"),
+              addItem: (description) =>
+                mutations.addChecklistItem.mutateAsync({
+                  id: task.id,
+                  description,
+                }),
+              removeItem: (itemId) =>
+                mutations.removeChecklistItem.mutateAsync({
+                  id: task.id,
+                  itemId,
+                }),
+              reorderItems: (orderedItemIds) =>
+                mutations.reorderChecklistItems.mutateAsync({
+                  id: task.id,
+                  orderedItemIds,
+                }),
+              toggleItem: (itemId, completed) =>
+                mutations.toggleChecklistItem.mutateAsync({
+                  id: task.id,
+                  itemId,
+                  completed,
+                }),
+            }}
+          />
 
           {subtasks.isPending ? null : (
-            <Panel>
-              <SubtasksPanel
-                subtasks={subtasks.data?.items ?? []}
-                loading={subtasks.isPending}
-                failed={subtasks.isError}
-                {...(canAddSubtask
-                  ? { onAdd: () => setSubtaskCreateOpen(true) }
-                  : {})}
-              />
-              {canAddSubtask ? (
-                <CreateTaskDialog
-                  open={subtaskCreateOpen}
-                  onOpenChange={setSubtaskCreateOpen}
-                  departments={
-                    task.departmentId
-                      ? [
-                          {
-                            id: task.departmentId,
-                            name: "This task's department",
-                          },
-                        ]
-                      : []
-                  }
-                  departmentLocked
-                  parentTaskId={task.id}
-                  loadEligibleAssignees={(departmentId, signal) =>
-                    gateway.listEligibleAssignees(departmentId, signal)
-                  }
-                  onCreate={(values) =>
-                    mutations.create.mutateAsync({
-                      ...values,
-                      parentTaskId: task.id,
-                    })
-                  }
-                  onUploadAttachment={(id, file) =>
-                    mutations.upload.mutateAsync({ id, file })
-                  }
-                  onCreated={() => {
-                    void subtasks.refetch();
-                    void details.refetch();
-                  }}
-                />
-              ) : null}
-            </Panel>
+            <SubtasksPanel
+              subtasks={subtasks.data?.items ?? []}
+              failed={subtasks.isError}
+              {...(canAddSubtask
+                ? { onAdd: () => setSubtaskCreateOpen(true) }
+                : {})}
+            />
           )}
+          {canAddSubtask ? (
+            <CreateTaskDialog
+              open={subtaskCreateOpen}
+              onOpenChange={setSubtaskCreateOpen}
+              departments={
+                task.departmentId
+                  ? [
+                      {
+                        id: task.departmentId,
+                        name:
+                          departmentNames.get(task.departmentId) ??
+                          "This task's department",
+                      },
+                    ]
+                  : []
+              }
+              departmentLocked
+              parentTaskId={task.id}
+              loadEligibleAssignees={(departmentId, signal) =>
+                gateway.listEligibleAssignees(departmentId, signal)
+              }
+              onCreate={(values) =>
+                mutations.create.mutateAsync({
+                  ...values,
+                  parentTaskId: task.id,
+                })
+              }
+              onUploadAttachment={(id, file) =>
+                mutations.upload.mutateAsync({ id, file })
+              }
+              onCreated={() => {
+                void subtasks.refetch();
+                void details.refetch();
+              }}
+            />
+          ) : null}
 
           {task.status === "UNDER_REVIEW" ? (
-            <Panel>
-              <ReviewPanel
-                task={task}
-                canReview={canReview}
-                busy={mutations.review.isPending}
-                onReview={(outcome, note) =>
-                  run(() =>
-                    mutations.review.mutateAsync({
-                      id: task.id,
-                      outcome,
-                      note: note ?? "",
-                    }),
-                  )
-                }
-              />
-            </Panel>
-          ) : null}
-
-          <Panel>
-            <CommentsPanel
-              comments={comments}
-              canComment={!readOnly && hasGrant(access, "task.comment.create")}
-              busy={mutations.comment.isPending}
-              onAdd={(content) =>
+            <ReviewPanel
+              task={task}
+              canReview={canReview}
+              busy={mutations.review.isPending}
+              onReview={(outcome, note) =>
                 run(() =>
-                  mutations.comment.mutateAsync({ id: task.id, content }),
+                  mutations.review.mutateAsync({
+                    id: task.id,
+                    outcome,
+                    note: note ?? "",
+                  }),
                 )
               }
             />
-          </Panel>
+          ) : null}
+
+          <CommentsPanel
+            comments={comments}
+            viewer={viewer}
+            canComment={!readOnly && hasGrant(access, "task.comment.create")}
+            canAttach={canUpload}
+            busy={mutations.comment.isPending}
+            uploading={mutations.upload.isPending}
+            onAdd={(content) =>
+              run(() => mutations.comment.mutateAsync({ id: task.id, content }))
+            }
+            onAttach={(file) =>
+              run(() => mutations.upload.mutateAsync({ id: task.id, file }))
+            }
+          />
+
+          <ActivityTimeline
+            items={activity}
+            history={history.data ?? []}
+            historyLoading={history.isPending}
+            historyFailed={history.isError}
+          />
         </div>
 
-        <aside className="min-w-0 space-y-6">
-          <TaskOverview task={task} />
-
-          <Panel>
-            <AssigneesPanel
-              task={task}
-              canManage={canManageAssigneesFor(access)(task)}
-              busy={
-                mutations.addAssignee.isPending ||
-                mutations.removeAssignee.isPending
-              }
-              onAdd={(userId) =>
-                run(() =>
-                  mutations.addAssignee.mutateAsync({ id: task.id, userId }),
-                )
-              }
-              onRemove={(userId) =>
-                run(() =>
-                  mutations.removeAssignee.mutateAsync({ id: task.id, userId }),
-                )
-              }
-            />
-          </Panel>
-
-          {access.role === "SUPER_ADMIN" ? (
-            <Panel>
-              <ReviewerChangePanel
-                task={task}
-                busy={mutations.setReportTo.isPending}
-                onChange={(reviewerId, reason) =>
-                  run(() =>
-                    mutations.setReportTo.mutateAsync({
-                      id: task.id,
-                      reviewerId,
-                      reason,
-                    }),
-                  )
-                }
-              />
-            </Panel>
-          ) : null}
-
-          <Panel>
-            <FilesPanel
-              files={files}
-              taskId={task.id}
-              canUpload={
-                !readOnly && hasGrant(access, "task.attachment.create")
-              }
-              uploading={mutations.upload.isPending}
-              onUpload={(file) =>
-                run(() => mutations.upload.mutateAsync({ id: task.id, file }))
-              }
-            />
-          </Panel>
-        </aside>
-      </div>
-
-      <div className="space-y-6 border-t pt-10">
-        <Panel>
-          <ReviewHistory
-            entries={history.data ?? []}
-            loading={history.isPending}
-            failed={history.isError}
+        <aside className={styles.column} aria-label="Task details">
+          <DetailsCard
+            task={task}
+            departmentName={departmentName}
+            dueTone={due.tone}
+            {...(canEdit ? { onLink: openEditor } : {})}
           />
-        </Panel>
-        <ActivityTimeline items={activity} />
+
+          <PeopleCard
+            task={task}
+            canManage={canManageAssigneesFor(access)(task)}
+            canChangeReviewer={access.role === "SUPER_ADMIN"}
+            assigneeBusy={
+              mutations.addAssignee.isPending ||
+              mutations.removeAssignee.isPending
+            }
+            reviewerBusy={mutations.setReportTo.isPending}
+            onAdd={(userId) =>
+              run(() =>
+                mutations.addAssignee.mutateAsync({ id: task.id, userId }),
+              )
+            }
+            onRemove={(userId) =>
+              run(() =>
+                mutations.removeAssignee.mutateAsync({ id: task.id, userId }),
+              )
+            }
+            onChangeReviewer={(reviewerId, reason) =>
+              mutations.setReportTo.mutateAsync({
+                id: task.id,
+                reviewerId,
+                reason,
+              })
+            }
+          />
+
+          <FilesPanel
+            files={files}
+            taskId={task.id}
+            canUpload={canUpload}
+            uploading={mutations.upload.isPending}
+            onUpload={(file) =>
+              run(() => mutations.upload.mutateAsync({ id: task.id, file }))
+            }
+          />
+        </aside>
       </div>
     </article>
   );
 }
 
-function TaskOverview({ task }: { task: Task }) {
+/** "Back to tasks" returns to the list the user came from (keeping its
+ * search and filters), and copies a link to this task. */
+function BackRow() {
+  const router = useRouter();
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   return (
-    <section
-      aria-labelledby="details-heading"
-      className="bg-card rounded-2xl border p-6"
-    >
-      <h2
-        id="details-heading"
-        className="text-muted-foreground mb-2 text-xs font-semibold tracking-wide uppercase"
+    <div className={styles.backRow}>
+      <button
+        type="button"
+        className={styles.ghostButton}
+        onClick={() => {
+          const trail = readTrail(window.sessionStorage);
+          if (hasInAppPrevious(trail)) router.back();
+          else router.push("/tasks");
+        }}
       >
-        Details
-      </h2>
-      <dl className="text-sm">
-        <Field label="Assigned to">
-          {task.assignees.length > 0
-            ? task.assignees.map((person) => personName(person)).join(", ")
-            : "Nobody yet"}
-        </Field>
-        <Field label="Created by">
-          {task.createdBy ? personName(task.createdBy) : "Unknown"}
-        </Field>
-        <Field label="Reviewer">
-          {task.reportTo
-            ? personName(task.reportTo)
-            : task.reviewerUnresolved
-              ? "Needs a Super Admin to name one"
-              : "Not set (task from before reviewers)"}
-        </Field>
-        <Field label="Type">{TASK_TYPE_LABELS[task.type]}</Field>
-        <Field label="Schedule">{scheduleLabel(task)}</Field>
-        <Field label="Related event">
-          {task.relatedEvent ? task.relatedEvent.name : "None"}
-        </Field>
-        <Field label="Related campaign">
-          {task.relatedCampaign ? task.relatedCampaign.name : "None"}
-        </Field>
-      </dl>
-    </section>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-11 items-center justify-between gap-4 border-b py-2 last:border-b-0">
-      <dt className="text-muted-foreground shrink-0">{label}</dt>
-      <dd className="min-w-0 text-right font-medium">{children}</dd>
+        <ArrowLeft aria-hidden="true" className="size-4" />
+        Back to tasks
+      </button>
+      <div>
+        <span role="status" className={styles.copied}>
+          {copied === "ok"
+            ? "Link copied"
+            : copied === "failed"
+              ? "Could not copy the link"
+              : ""}
+        </span>
+        <button
+          type="button"
+          className={styles.iconButton}
+          aria-label="Copy link to task"
+          onClick={() => {
+            const clipboard = navigator.clipboard as Clipboard | undefined;
+            if (!clipboard) {
+              setCopied("failed");
+              return;
+            }
+            void clipboard
+              .writeText(window.location.href)
+              .then(() => setCopied("ok"))
+              .catch(() => setCopied("failed"));
+          }}
+        >
+          <Link2 aria-hidden="true" className="size-4" />
+        </button>
+      </div>
     </div>
   );
 }
 
-/** A bordered card that holds one section of the details page. */
-function Panel({ children }: { children: ReactNode }) {
-  return <div className="bg-card rounded-2xl border p-6">{children}</div>;
+function StatusChip({ status }: { status: TaskStatus }) {
+  return (
+    <span className={styles.chip} data-tone={status}>
+      <span className={styles.chipDot} aria-hidden="true" />
+      {TASK_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function PriorityIcon({ priority }: { priority: TaskPriority }) {
+  const Icon =
+    priority === "URGENT"
+      ? ChevronsUp
+      : priority === "HIGH"
+        ? ArrowUp
+        : priority === "LOW"
+          ? ArrowDown
+          : Equal;
+  return <Icon aria-hidden="true" className="size-3" strokeWidth={2.6} />;
+}
+
+function Stepper({ status }: { status: TaskStatus }) {
+  const current = STEPS.findIndex((step) => step.statuses.includes(status));
+  return (
+    <ol aria-label="Workflow" className={styles.stepper}>
+      {STEPS.map((step, index) => {
+        const state =
+          status === "COMPLETED"
+            ? "done"
+            : index < current
+              ? "done"
+              : index === current
+                ? "current"
+                : "todo";
+        return (
+          <li
+            key={step.label}
+            className={styles.step}
+            data-state={state}
+            aria-current={state === "current" ? "step" : undefined}
+          >
+            <span className={styles.stepInner}>
+              <span className={styles.stepDot} aria-hidden="true">
+                {state === "done" ? "✓" : index + 1}
+              </span>
+              <span className={styles.stepLabel}>
+                {step.label}
+                {state === "done" ? (
+                  <span className={styles.srOnly}> (done)</span>
+                ) : null}
+              </span>
+            </span>
+            {index < STEPS.length - 1 ? (
+              <span className={styles.stepBar} aria-hidden="true" />
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function ProgressRing({ percent }: { percent: number | null }) {
+  const circumference = 2 * Math.PI * 18;
+  const value = percent ?? 0;
+  return (
+    <svg
+      role="img"
+      aria-label={
+        percent === null ? "Progress not tracked" : `${percent}% complete`
+      }
+      width="44"
+      height="44"
+      viewBox="0 0 44 44"
+      className={styles.ring}
+    >
+      <circle
+        cx="22"
+        cy="22"
+        r="18"
+        fill="none"
+        strokeWidth="5"
+        className={styles.ringTrack}
+      />
+      {value > 0 ? (
+        <circle
+          cx="22"
+          cy="22"
+          r="18"
+          fill="none"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeDasharray={`${((circumference * value) / 100).toFixed(1)} ${circumference.toFixed(1)}`}
+          className={styles.ringFill}
+        />
+      ) : null}
+    </svg>
+  );
+}
+
+function Avatar({
+  person,
+  size,
+  me,
+}: {
+  person: Pick<TaskPerson, "id" | "firstName" | "lastName" | "email">;
+  size?: "sm" | "lg";
+  me?: boolean;
+}) {
+  return (
+    <span
+      className={styles.avatar}
+      data-size={size}
+      data-tone={me ? "me" : avatarTone(person.id)}
+      aria-hidden="true"
+    >
+      {personInitials(person)}
+    </span>
+  );
+}
+
+/** The viewer, when they appear on this task (to label their own avatar). */
+function viewerPerson(task: Task, viewerId: string): TaskPerson | null {
+  const candidates: Array<TaskPerson | null> = [
+    ...task.assignees,
+    task.createdBy,
+    task.reportTo,
+  ];
+  return candidates.find((person) => person?.id === viewerId) ?? null;
+}
+
+function DetailsCard({
+  task,
+  departmentName,
+  dueTone,
+  onLink,
+}: {
+  task: Task;
+  departmentName: string;
+  dueTone: string;
+  /** Present when the viewer may edit: "Link an event" opens the editor. */
+  onLink?: () => void;
+}) {
+  const related = (value: { name: string } | null, label: string): ReactNode =>
+    value ? (
+      value.name
+    ) : onLink ? (
+      <button type="button" className={styles.linkButton} onClick={onLink}>
+        {label}
+      </button>
+    ) : (
+      "None"
+    );
+  return (
+    <section aria-labelledby="details-heading" className={styles.card}>
+      <h2 id="details-heading" className={styles.cardTitle}>
+        Details
+      </h2>
+      <dl className={styles.dl}>
+        <div className={styles.dlRow}>
+          <dt>Status</dt>
+          <dd>
+            <StatusChip status={task.status} />
+          </dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Priority</dt>
+          <dd className={styles.priority} data-tone={task.priority}>
+            <PriorityIcon priority={task.priority} />
+            {TASK_PRIORITY_LABELS[task.priority]}
+          </dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Type</dt>
+          <dd>{TASK_TYPE_LABELS[task.type]}</dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Department</dt>
+          <dd>{departmentName}</dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Start</dt>
+          <dd>{task.startAt ? weekdayDate(task.startAt) : "Not set"}</dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Deadline</dt>
+          <dd data-tone={task.dueAt ? dueTone : undefined}>
+            {task.dueAt ? weekdayDate(task.dueAt) : "No deadline"}
+          </dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Related event</dt>
+          <dd>{related(task.relatedEvent, "Link an event")}</dd>
+        </div>
+        <div className={styles.dlRow}>
+          <dt>Related campaign</dt>
+          <dd>{related(task.relatedCampaign, "Link a campaign")}</dd>
+        </div>
+      </dl>
+    </section>
+  );
 }
 
 function TaskEditForm({
@@ -682,33 +1111,42 @@ function TaskEditForm({
   return (
     <form
       aria-label="Edit task"
-      className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2"
+      className={styles.editForm}
       onSubmit={submit}
       noValidate
     >
       {error ? (
-        <p role="alert" className="text-destructive text-sm sm:col-span-2">
+        <p role="alert" className={`${styles.error} ${styles.wide}`}>
           {error}
         </p>
       ) : null}
-      <div className="space-y-2 sm:col-span-2">
-        <Label htmlFor="edit-task-title">Task name *</Label>
-        <Input
+      <div className={`${styles.editField} ${styles.wide}`}>
+        <label htmlFor="edit-task-title" className={styles.fieldLabel}>
+          Task name *
+        </label>
+        <input
           id="edit-task-title"
+          className={styles.input}
           value={title}
+          maxLength={200}
           onChange={(event) => setTitle(event.target.value)}
         />
       </div>
-      <div className="space-y-2 sm:col-span-2">
-        <Label htmlFor="edit-task-description">Description</Label>
-        <Textarea
+      <div className={`${styles.editField} ${styles.wide}`}>
+        <label htmlFor="edit-task-description" className={styles.fieldLabel}>
+          Description
+        </label>
+        <textarea
           id="edit-task-description"
+          className={styles.textarea}
           value={description}
           onChange={(event) => setDescription(event.target.value)}
         />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="edit-task-priority">Priority</Label>
+      <div className={styles.editField}>
+        <label htmlFor="edit-task-priority" className={styles.fieldLabel}>
+          Priority
+        </label>
         <Select
           value={priority}
           onValueChange={(value) => setPriority(value as TaskPriority)}
@@ -725,8 +1163,10 @@ function TaskEditForm({
           </SelectContent>
         </Select>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="edit-task-type">Task type</Label>
+      <div className={styles.editField}>
+        <label htmlFor="edit-task-type" className={styles.fieldLabel}>
+          Task type
+        </label>
         <Select
           value={type}
           onValueChange={(value) => setType(value as TaskType)}
@@ -743,26 +1183,34 @@ function TaskEditForm({
           </SelectContent>
         </Select>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="edit-task-start">Start date</Label>
-        <Input
+      <div className={styles.editField}>
+        <label htmlFor="edit-task-start" className={styles.fieldLabel}>
+          Start date
+        </label>
+        <input
           id="edit-task-start"
           type="date"
+          className={styles.input}
           value={startAt}
           onChange={(event) => setStartAt(event.target.value)}
         />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="edit-task-due">Target date</Label>
-        <Input
+      <div className={styles.editField}>
+        <label htmlFor="edit-task-due" className={styles.fieldLabel}>
+          Target date
+        </label>
+        <input
           id="edit-task-due"
           type="date"
+          className={styles.input}
           value={dueAt}
           onChange={(event) => setDueAt(event.target.value)}
         />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="edit-task-event">Related event</Label>
+      <div className={styles.editField}>
+        <label htmlFor="edit-task-event" className={styles.fieldLabel}>
+          Related event
+        </label>
         <Select
           value={relatedEventId || NO_RELATED}
           onValueChange={(value) =>
@@ -782,8 +1230,10 @@ function TaskEditForm({
           </SelectContent>
         </Select>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="edit-task-campaign">Related campaign</Label>
+      <div className={styles.editField}>
+        <label htmlFor="edit-task-campaign" className={styles.fieldLabel}>
+          Related campaign
+        </label>
         <Select
           value={relatedCampaignId || NO_RELATED}
           onValueChange={(value) =>
@@ -803,13 +1253,13 @@ function TaskEditForm({
           </SelectContent>
         </Select>
       </div>
-      <div className="flex gap-2 sm:col-span-2">
-        <Button type="submit" disabled={busy}>
+      <div className={`${styles.formActions} ${styles.wide}`}>
+        <button type="submit" className={styles.primaryButton} disabled={busy}>
           Save changes
-        </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        </button>
+        <button type="button" className={styles.ghostButton} onClick={onCancel}>
           Cancel
-        </Button>
+        </button>
       </div>
     </form>
   );
@@ -831,96 +1281,102 @@ function ReviewPanel({
 }) {
   const [note, setNote] = useState("");
   if (task.status !== "UNDER_REVIEW") return null;
-  if (!canReview) {
-    return (
-      <section aria-labelledby="review-heading" className="space-y-2">
-        <h2 id="review-heading" className="text-sm font-medium">
-          Review
-        </h2>
-        <p className="text-muted-foreground text-sm">
+  return (
+    <section aria-labelledby="review-heading" className={styles.card}>
+      <h2 id="review-heading" className={styles.cardTitle}>
+        Review
+      </h2>
+      {!canReview ? (
+        <p className={styles.muted}>
           {task.reviewerUnresolved
             ? "This task needs a reviewer before it can be approved. A Super Admin can name one."
             : `Awaiting review by ${task.reportTo ? personName(task.reportTo) : "the designated reviewer"}.`}
         </p>
-      </section>
-    );
-  }
-  return (
-    <section aria-labelledby="review-heading" className="space-y-3">
-      <h2 id="review-heading" className="text-sm font-medium">
-        Review
-      </h2>
-      <Label htmlFor="review-note">
-        Feedback (required to request changes)
-      </Label>
-      <Textarea
-        id="review-note"
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={busy} onClick={() => void onReview("APPROVED")}>
-          Approve
-        </Button>
-        <Button
-          variant="outline"
-          disabled={busy || note.trim() === ""}
-          onClick={() => void onReview("CHANGES_REQUESTED", note.trim())}
-        >
-          Request changes
-        </Button>
-      </div>
+      ) : (
+        <>
+          <label htmlFor="review-note" className={styles.fieldLabel}>
+            Feedback <span>(required to request changes)</span>
+          </label>
+          <textarea
+            id="review-note"
+            className={styles.textarea}
+            rows={3}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <div className={styles.reviewActions}>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={busy}
+              onClick={() => void onReview("APPROVED")}
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              className={styles.ghostButton}
+              disabled={busy || note.trim() === ""}
+              onClick={() => void onReview("CHANGES_REQUESTED", note.trim())}
+            >
+              Request changes
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }
 
 function SubtasksPanel({
   subtasks,
-  loading,
   failed,
   onAdd,
 }: {
   subtasks: readonly Task[];
-  loading: boolean;
   failed: boolean;
   /** Present only when the viewer may create a subtask under this task. */
   onAdd?: () => void;
 }) {
-  if (loading) return null;
   return (
-    <section aria-labelledby="subtasks-heading" className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="subtasks-heading" className="text-sm font-medium">
+    <section aria-labelledby="subtasks-heading" className={styles.card}>
+      <div className={styles.cardHead}>
+        <h2 id="subtasks-heading" className={styles.cardTitle}>
           Subtasks
         </h2>
         {onAdd ? (
-          <Button type="button" variant="outline" size="sm" onClick={onAdd}>
-            <Plus aria-hidden="true" data-icon="inline-start" />
+          <button type="button" className={styles.smallButton} onClick={onAdd}>
+            <Plus aria-hidden="true" className="size-3.5" strokeWidth={2.4} />
             Add subtask
-          </Button>
+          </button>
         ) : null}
       </div>
       {failed ? (
-        <p role="alert" className="text-sm">
+        <p role="alert" className={styles.error}>
           Subtasks could not be loaded.
         </p>
       ) : subtasks.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No subtasks yet.</p>
+        <div className={styles.empty}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <ListTodo className="size-[18px]" />
+          </span>
+          <span>
+            <strong>No subtasks yet</strong>
+            <span>
+              Split bigger work into subtasks with their own owner and deadline.
+            </span>
+          </span>
+        </div>
       ) : (
-        <ul className="divide-y rounded-xl border">
+        <ul className={styles.subtaskList}>
           {subtasks.map((subtask) => (
-            <li
-              key={subtask.id}
-              className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"
-            >
-              <Link
-                href={`/tasks/${subtask.id}` as Route}
-                className="underline underline-offset-4"
-              >
-                {subtask.identifier} · {subtask.title}
+            <li key={subtask.id} className={styles.subtaskRow}>
+              <Link href={`/tasks/${subtask.id}` as Route}>
+                <span>{subtask.identifier}</span>
+                {subtask.title}
               </Link>
-              <span className="text-muted-foreground">
-                {TASK_STATUS_LABELS[subtask.status]} ·{" "}
+              <span className={styles.subtaskMeta}>
+                <StatusChip status={subtask.status} />
                 {subtask.progress === null
                   ? "Not tracked"
                   : `${subtask.progress}%`}
@@ -933,99 +1389,137 @@ function SubtasksPanel({
   );
 }
 
-function ReviewHistory({
-  entries,
-  loading,
-  failed,
-}: {
-  entries: readonly TaskActivity[];
-  loading: boolean;
-  failed: boolean;
-}) {
-  return (
-    <section aria-labelledby="history-heading" className="space-y-2">
-      <h2 id="history-heading" className="text-sm font-medium">
-        Review history
-      </h2>
-      {loading ? (
-        <p role="status" className="text-muted-foreground text-sm">
-          Loading review history…
-        </p>
-      ) : failed ? (
-        <p role="alert" className="text-sm">
-          Review history could not be loaded.
-        </p>
-      ) : entries.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
-          No submissions or reviews yet.
-        </p>
-      ) : (
-        <ol className="space-y-2 text-sm">
-          {entries.map((entry) => (
-            <li key={entry.id} className="rounded-lg border p-3">
-              <p>{activityLine(entry)}</p>
-              <p className="text-muted-foreground">
-                {dateLabel(entry.occurredAt)}
-              </p>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}
-
 function CommentsPanel({
   comments,
+  viewer,
   canComment,
+  canAttach,
   busy,
+  uploading,
   onAdd,
+  onAttach,
 }: {
   comments: readonly TaskComment[];
+  viewer: TaskPerson | null;
   canComment: boolean;
+  canAttach: boolean;
   busy: boolean;
+  uploading: boolean;
   onAdd: (content: string) => Promise<void>;
+  onAttach: (file: File) => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   return (
-    <section aria-labelledby="comments-heading" className="space-y-3">
-      <h2 id="comments-heading" className="text-sm font-medium">
-        Comments
+    <section aria-labelledby="comments-heading" className={styles.card}>
+      <h2 id="comments-heading" className={styles.cardTitle}>
+        Comments <small>· {comments.length}</small>
       </h2>
-      {comments.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No comments yet.</p>
-      ) : (
-        <ul className="space-y-2 text-sm">
+      {comments.length > 0 ? (
+        <ul className={styles.commentList}>
           {comments.map((comment) => (
-            <li key={comment.id} className="rounded-lg border p-3">
-              <p className="font-medium">
-                {comment.author ? personName(comment.author) : "Former user"}
-              </p>
-              <p className="whitespace-pre-line">{comment.content}</p>
+            <li key={comment.id} className={styles.comment}>
+              {comment.author ? (
+                <Avatar person={comment.author} />
+              ) : (
+                <span
+                  className={styles.avatar}
+                  data-tone="1"
+                  aria-hidden="true"
+                >
+                  ?
+                </span>
+              )}
+              <div className={styles.commentBody}>
+                <strong>
+                  {comment.author ? personName(comment.author) : "Former user"}
+                  <time dateTime={comment.createdAt}>
+                    {dateAndTime(comment.createdAt)}
+                  </time>
+                </strong>
+                <p>{comment.content}</p>
+              </div>
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
       {canComment ? (
         <form
           aria-label="Add comment"
-          className="space-y-2"
+          className={styles.composer}
           onSubmit={(event) => {
             event.preventDefault();
             if (draft.trim() === "") return;
             void onAdd(draft.trim()).then(() => setDraft(""));
           }}
         >
-          <Label htmlFor="comment-draft">Add a comment</Label>
-          <Textarea
-            id="comment-draft"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <Button type="submit" variant="outline" disabled={busy}>
-            Post comment
-          </Button>
+          {viewer ? (
+            <Avatar person={viewer} me />
+          ) : (
+            <span className={styles.avatar} data-tone="me" aria-hidden="true">
+              <UserRound className="size-4" />
+            </span>
+          )}
+          <div className={styles.composerBox}>
+            <label htmlFor="comment-draft" className={styles.srOnly}>
+              Add a comment
+            </label>
+            <textarea
+              id="comment-draft"
+              rows={3}
+              value={draft}
+              placeholder="Write a comment…"
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <div className={styles.composerBar}>
+              <div>
+                {canAttach ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.rowIcon}
+                      aria-label="Attach a file to this task"
+                      disabled={uploading}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <Paperclip aria-hidden="true" className="size-4" />
+                    </button>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      className={styles.srOnly}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        const problem = attachmentProblem(file);
+                        setAttachError(problem);
+                        if (!problem) void onAttach(file);
+                      }}
+                    />
+                  </>
+                ) : null}
+              </div>
+              <button
+                type="submit"
+                className={styles.primaryButton}
+                disabled={busy}
+              >
+                Post comment
+              </button>
+            </div>
+          </div>
         </form>
+      ) : comments.length === 0 ? (
+        <p className={styles.muted}>No comments yet.</p>
+      ) : null}
+      {attachError ? (
+        <p role="alert" className={styles.error}>
+          {attachError}
+        </p>
       ) : null}
     </section>
   );
@@ -1045,6 +1539,7 @@ function FilesPanel({
   onUpload: (file: File) => Promise<void>;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
 
   function queueFiles(picked: File[]) {
     const problems = picked
@@ -1060,36 +1555,77 @@ function FilesPanel({
     })();
   }
 
+  function onDrop(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (uploading) return;
+    queueFiles(Array.from(event.dataTransfer.files));
+  }
+
   return (
-    <section aria-labelledby="files-heading" className="space-y-2">
-      <h2 id="files-heading" className="text-sm font-medium">
-        Attachments
-      </h2>
+    <section aria-labelledby="files-heading" className={styles.card}>
+      <div className={styles.cardHead}>
+        <h2 id="files-heading" className={styles.cardTitle}>
+          Attachments
+        </h2>
+        <span className={styles.muted}>
+          {files.length} {files.length === 1 ? "file" : "files"}
+        </span>
+      </div>
       {canUpload ? (
-        <AttachmentDropzone
-          inputLabel="Choose files"
-          disabled={uploading}
-          onFiles={queueFiles}
-        />
+        <label
+          className={styles.dropzone}
+          data-dragging={dragging ? "" : undefined}
+          aria-disabled={uploading}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+        >
+          <span className={styles.dropIcon} aria-hidden="true">
+            <Upload className="size-5" />
+          </span>
+          <span className={styles.dropTitle} aria-hidden="true">
+            Drop files or <u>browse</u>
+          </span>
+          <span className={styles.dropHint}>
+            {uploading
+              ? "Uploading…"
+              : "PDF, Word, Excel, PNG, JPG, WEBP, GIF or text · up to 100 MB each"}
+          </span>
+          <input
+            type="file"
+            multiple
+            className={styles.srOnly}
+            aria-label="Choose files"
+            disabled={uploading}
+            onChange={(event) => {
+              const picked = Array.from(event.target.files ?? []);
+              event.target.value = "";
+              queueFiles(picked);
+            }}
+          />
+        </label>
       ) : null}
       {error ? (
-        <p role="alert" className="text-destructive text-sm">
+        <p role="alert" className={styles.error}>
           {error}
         </p>
       ) : null}
       {files.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No attachments.</p>
+        canUpload ? null : (
+          <p className={styles.muted}>No attachments.</p>
+        )
       ) : (
-        <ul className="divide-y rounded-xl border text-sm">
+        <ul className={styles.fileList}>
           {files.map((file) => (
-            <li
-              key={file.id}
-              className="flex items-center justify-between gap-2 p-3"
-            >
+            <li key={file.id} className={styles.fileRow}>
               <span>{file.filename}</span>
-              <Button
-                variant="outline"
-                size="sm"
+              <button
+                type="button"
+                className={styles.smallButton}
                 onClick={() =>
                   void gateway
                     .getTaskFileDownloadGrant(taskId, file.id)
@@ -1102,7 +1638,7 @@ function FilesPanel({
                 }
               >
                 Download
-              </Button>
+              </button>
             </li>
           ))}
         </ul>
@@ -1111,111 +1647,103 @@ function FilesPanel({
   );
 }
 
-/** The icon that marks one kind of recorded activity on the timeline. */
-function activityIcon(item: TaskActivity): LucideIcon {
-  switch (item.type) {
-    case "CREATED":
-      return Plus;
-    case "UPDATED":
-      return Pencil;
-    case "ASSIGNEE_ADDED":
-      return UserPlus;
-    case "ASSIGNEE_REMOVED":
-      return UserMinus;
-    case "STATUS_CHANGED":
-      return RefreshCw;
-    case "SUBMITTED_FOR_REVIEW":
-      return Send;
-    case "REVIEW_RECORDED":
-      return (item.details as Record<string, unknown> | null)?.outcome ===
-        "APPROVED"
-        ? Check
-        : Undo2;
-    case "REPORT_TO_CHANGED":
-      return UserCog;
-    case "COMMENT_ADDED":
-      return MessageSquare;
-    case "ATTACHMENT_ADDED":
-      return Paperclip;
-    case "SUBTASK_ADDED":
-    case "SUBTASK_UPDATED":
-      return GitBranch;
-    case "PROGRESS_UPDATED":
-    case "CHECKLIST_ITEM_ADDED":
-    case "CHECKLIST_ITEM_UPDATED":
-    case "CHECKLIST_ITEM_COMPLETED":
-    case "CHECKLIST_ITEM_REOPENED":
-    case "CHECKLIST_ITEM_REMOVED":
-    case "CHECKLIST_ITEM_REORDERED":
-      return ListChecks;
-    default:
-      return History;
-  }
-}
+type ActivityTab = "all" | "updates" | "review";
 
-function activityTime(iso: string): string {
-  const time = new Date(iso).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return `${dateLabel(iso)} · ${time}`;
-}
-
-function ActivityTimeline({ items }: { items: readonly TaskActivity[] }) {
-  // Newest first, matching the "Latest updates" reading order.
-  const ordered = [...items].sort((a, b) =>
+function ActivityTimeline({
+  items,
+  history,
+  historyLoading,
+  historyFailed,
+}: {
+  items: readonly TaskActivity[];
+  history: readonly TaskActivity[];
+  historyLoading: boolean;
+  historyFailed: boolean;
+}) {
+  const [tab, setTab] = useState<ActivityTab>("all");
+  const source =
+    tab === "review"
+      ? history
+      : tab === "updates"
+        ? items.filter((item) => !REVIEW_ACTIVITY.has(item.type))
+        : items;
+  // Newest first.
+  const ordered = [...source].sort((a, b) =>
     b.occurredAt.localeCompare(a.occurredAt),
   );
+  const tabs: Array<[ActivityTab, string]> = [
+    ["all", "All"],
+    ["updates", "Updates"],
+    ["review", "Review history"],
+  ];
   return (
-    <section
-      aria-labelledby="activity-heading"
-      className="bg-card rounded-2xl border"
-    >
-      <header className="flex items-center justify-between gap-4 border-b px-6 py-4">
-        <h2 id="activity-heading" className="text-base font-semibold">
+    <section aria-labelledby="activity-heading" className={styles.card}>
+      <div className={styles.cardHead}>
+        <h2 id="activity-heading" className={styles.cardTitle}>
           Activity
         </h2>
-        <p className="text-muted-foreground text-sm">Latest updates</p>
-      </header>
-      {ordered.length === 0 ? (
-        <p className="text-muted-foreground px-6 py-5 text-sm">
-          No activity recorded yet.
+        <div role="group" aria-label="Filter activity" className={styles.tabs}>
+          {tabs.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={styles.tab}
+              aria-pressed={tab === key}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {tab === "review" && historyLoading ? (
+        <p role="status" className={styles.muted}>
+          Loading review history…
+        </p>
+      ) : tab === "review" && historyFailed ? (
+        <p role="alert" className={styles.error}>
+          Review history could not be loaded.
+        </p>
+      ) : ordered.length === 0 ? (
+        <p className={styles.muted}>
+          {tab === "review"
+            ? "No submissions or reviews yet."
+            : "No activity recorded yet."}
         </p>
       ) : (
-        <ol className="px-6 py-5">
-          {ordered.map((item, index) => {
-            const Icon = activityIcon(item);
-            const sentence = activityLine(item);
-            return (
-              <li key={item.id} className="relative flex gap-4 pb-6 last:pb-0">
-                {index < ordered.length - 1 ? (
+        <ol className={styles.timeline}>
+          {ordered.map((item, index) => (
+            <li key={item.id} className={styles.timelineItem}>
+              <span className={styles.rail}>
+                {item.actor ? (
+                  <Avatar person={item.actor} size="sm" />
+                ) : (
                   <span
+                    className={styles.avatar}
+                    data-size="sm"
+                    data-tone="1"
                     aria-hidden="true"
-                    className="bg-border absolute top-9 bottom-0 left-4 w-px -translate-x-1/2"
-                  />
+                  >
+                    <Pencil className="size-3.5" />
+                  </span>
+                )}
+                {index < ordered.length - 1 ? (
+                  <span className={styles.railLine} aria-hidden="true" />
                 ) : null}
-                <span
-                  aria-hidden="true"
-                  className="bg-primary/10 text-primary relative inline-flex size-8 shrink-0 items-center justify-center rounded-full"
-                >
-                  <Icon className="size-4" />
-                </span>
-                <div className="min-w-0 space-y-1 pt-1">
-                  <p className="text-sm font-semibold wrap-anywhere">
+              </span>
+              <div className={styles.timelineBody}>
+                <p>
+                  <strong>
                     {item.actor ? personName(item.actor) : "System"}
-                  </p>
-                  <p className="text-muted-foreground text-sm wrap-anywhere">
-                    {sentence.charAt(0).toUpperCase() + sentence.slice(1)}
-                  </p>
-                  <p className="text-muted-foreground text-xs">
-                    <time dateTime={item.occurredAt}>
-                      {activityTime(item.occurredAt)}
-                    </time>
-                  </p>
-                </div>
-              </li>
-            );
-          })}
+                  </strong>{" "}
+                  {activityLine(item)}
+                </p>
+                <time dateTime={item.occurredAt}>
+                  {dateAndTime(item.occurredAt)}
+                </time>
+              </div>
+            </li>
+          ))}
         </ol>
       )}
     </section>
@@ -1286,95 +1814,30 @@ export function activityLine(item: TaskActivity): string {
 }
 
 /**
- * Super Admin's deliberate reviewer change. Ordinary editing and reassignment
- * never change the reviewer; this action does, with a required reason that is
- * recorded in the activity log and the audit trail.
+ * Assignees and the reviewer. Adding or removing assignees follows the same
+ * rules as before: only people allowed to manage assignees see the controls,
+ * and the server enforces the department and role limits. Only Super Admin
+ * may change the reviewer, with a required reason that is recorded in the
+ * activity log and the audit trail.
  */
-function ReviewerChangePanel({
-  task,
-  busy,
-  onChange,
-}: {
-  task: Task;
-  busy: boolean;
-  onChange: (reviewerId: string, reason: string) => Promise<void>;
-}) {
-  const [reviewerId, setReviewerId] = useState("");
-  const [reason, setReason] = useState("");
-  const candidates = useQuery({
-    queryKey: ["task-reviewer-candidates", task.departmentId],
-    queryFn: ({ signal }) =>
-      gateway.listEligibleRecipients(task.departmentId!, signal),
-    enabled: task.departmentId !== null,
-    retry: false,
-    staleTime: 60_000,
-  });
-  const options = (candidates.data ?? []).filter(
-    (person) => person.id !== task.reportTo?.id,
-  );
-  return (
-    <section aria-labelledby="reviewer-change-heading" className="space-y-3">
-      <h2 id="reviewer-change-heading" className="text-sm font-medium">
-        Change reviewer
-      </h2>
-      <p className="text-sm">
-        Current reviewer:{" "}
-        <span className="font-medium">
-          {task.reportTo ? personName(task.reportTo) : "Not set"}
-        </span>
-      </p>
-      <div className="space-y-2">
-        <Label htmlFor="new-reviewer">New reviewer</Label>
-        <Select value={reviewerId} onValueChange={setReviewerId}>
-          <SelectTrigger id="new-reviewer" className="w-full">
-            <SelectValue placeholder="Choose a reviewer" />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((person) => (
-              <SelectItem key={person.id} value={person.id}>
-                {personName(person)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="reviewer-reason">Reason (required)</Label>
-        <Textarea
-          id="reviewer-reason"
-          maxLength={500}
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-        />
-      </div>
-      <Button
-        variant="outline"
-        disabled={busy || reviewerId === "" || reason.trim() === ""}
-        onClick={() => void onChange(reviewerId, reason.trim())}
-      >
-        Change reviewer
-      </Button>
-    </section>
-  );
-}
-
-/**
- * Who works on the task. Adding or removing assignees follows the same rules
- * as before: only people allowed to manage assignees see the controls, and the
- * server enforces the department and role limits.
- */
-function AssigneesPanel({
+function PeopleCard({
   task,
   canManage,
-  busy,
+  canChangeReviewer,
+  assigneeBusy,
+  reviewerBusy,
   onAdd,
   onRemove,
+  onChangeReviewer,
 }: {
   task: Task;
   canManage: boolean;
-  busy: boolean;
+  canChangeReviewer: boolean;
+  assigneeBusy: boolean;
+  reviewerBusy: boolean;
   onAdd: (userId: string) => Promise<void>;
   onRemove: (userId: string) => Promise<void>;
+  onChangeReviewer: (reviewerId: string, reason: string) => Promise<unknown>;
 }) {
   const assignedIds = new Set(task.assignees.map((person) => person.id));
   const candidates = useQuery({
@@ -1397,59 +1860,203 @@ function AssigneesPanel({
   const options = (candidates.data ?? []).filter(
     (person) => !assignedIds.has(person.id),
   );
+  const reviewer = task.reportTo;
   return (
-    <section aria-labelledby="assignees-heading" className="space-y-3">
-      <h2
-        id="assignees-heading"
-        className="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
-      >
-        Assignees
+    <section aria-labelledby="people-heading" className={styles.card}>
+      <h2 id="people-heading" className={styles.cardTitle}>
+        People
       </h2>
-      {task.assignees.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nobody is assigned yet.</p>
-      ) : (
-        <ul className="space-y-2 text-sm">
-          {task.assignees.map((person) => (
-            <li
-              key={person.id}
-              className="flex items-center justify-between gap-2"
+      <div className={styles.group}>
+        <h3 className={styles.label} id="assignees-heading">
+          Assignees
+        </h3>
+        {task.assignees.length === 0 ? (
+          <p className={styles.muted}>Nobody is assigned yet.</p>
+        ) : (
+          <ul className={styles.personList} aria-labelledby="assignees-heading">
+            {task.assignees.map((person) => (
+              <li key={person.id} className={styles.person}>
+                <Avatar person={person} />
+                <span className={styles.personText}>
+                  <span className={styles.personName}>
+                    {personName(person)}
+                  </span>
+                  {person.acceptedAt ? (
+                    <span className={styles.personSub} data-tone="ok">
+                      Accepted ·{" "}
+                      {sameEatDay(person.acceptedAt, new Date().toISOString())
+                        ? clockTime(person.acceptedAt)
+                        : dateAndTime(person.acceptedAt)}
+                    </span>
+                  ) : (
+                    <span className={styles.personSub}>Not accepted yet</span>
+                  )}
+                </span>
+                {canManage ? (
+                  <button
+                    type="button"
+                    className={`${styles.textButton} ${styles.dangerText}`}
+                    disabled={assigneeBusy}
+                    aria-label={`Remove ${personName(person)}`}
+                    onClick={() => void onRemove(person.id)}
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canManage ? (
+          <>
+            <label htmlFor="add-assignee" className={styles.srOnly}>
+              Add assignee
+            </label>
+            <Select
+              value=""
+              onValueChange={(value) => void onAdd(value)}
+              disabled={assigneeBusy || options.length === 0}
             >
-              <span className="font-medium">{personName(person)}</span>
-              {canManage ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  aria-label={`Remove ${personName(person)}`}
-                  onClick={() => void onRemove(person.id)}
-                >
-                  Remove
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
-      {canManage ? (
-        <div className="space-y-2">
-          <Label htmlFor="add-assignee">Add assignee</Label>
-          <Select
-            value=""
-            onValueChange={(value) => void onAdd(value)}
-            disabled={busy || options.length === 0}
+              <SelectTrigger
+                id="add-assignee"
+                aria-label="Add assignee"
+                className={styles.select}
+              >
+                <SelectValue
+                  placeholder={
+                    candidates.isPending
+                      ? "Loading people…"
+                      : options.length === 0
+                        ? "No one else can be added"
+                        : "+ Add assignee"
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((person) => (
+                  <SelectItem key={person.id} value={person.id}>
+                    {personName(person)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        ) : null}
+      </div>
+
+      <div className={styles.divider} />
+
+      <div className={styles.group}>
+        <h3 className={styles.label}>Reviewer</h3>
+        <ReviewerRow
+          task={task}
+          reviewer={reviewer}
+          canChange={canChangeReviewer}
+          busy={reviewerBusy}
+          onChange={onChangeReviewer}
+        />
+      </div>
+    </section>
+  );
+}
+
+function ReviewerRow({
+  task,
+  reviewer,
+  canChange,
+  busy,
+  onChange,
+}: {
+  task: Task;
+  reviewer: TaskPerson | null;
+  canChange: boolean;
+  busy: boolean;
+  onChange: (reviewerId: string, reason: string) => Promise<unknown>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reviewerId, setReviewerId] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const candidates = useQuery({
+    queryKey: ["task-reviewer-candidates", task.departmentId],
+    queryFn: ({ signal }) =>
+      gateway.listEligibleRecipients(task.departmentId!, signal),
+    enabled: canChange && open && task.departmentId !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const options = (candidates.data ?? []).filter(
+    (person) => person.id !== reviewer?.id,
+  );
+  const subtitle = reviewer
+    ? reviewer.id === task.createdBy?.id
+      ? "Also created this task"
+      : "Receives the submitted work"
+    : task.reviewerUnresolved
+      ? "Needs a Super Admin to name one"
+      : "Not set (task from before reviewers)";
+
+  async function submit() {
+    setError(null);
+    try {
+      await onChange(reviewerId, reason.trim());
+      setOpen(false);
+      setReviewerId("");
+      setReason("");
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The reviewer was not changed. Try again.",
+      );
+    }
+  }
+
+  return (
+    <>
+      <div className={styles.person}>
+        {reviewer ? (
+          <Avatar person={reviewer} />
+        ) : (
+          <span className={styles.avatar} data-tone="4" aria-hidden="true">
+            <CircleAlert className="size-4" />
+          </span>
+        )}
+        <span className={styles.personText}>
+          <span className={styles.personName}>
+            {reviewer ? personName(reviewer) : "No reviewer"}
+          </span>
+          <span
+            className={styles.personSub}
+            data-tone={
+              !reviewer && task.reviewerUnresolved ? "alert" : undefined
+            }
           >
-            <SelectTrigger
-              id="add-assignee"
-              aria-label="Add assignee"
-              className="w-full"
-            >
+            {subtitle}
+          </span>
+        </span>
+        {canChange ? (
+          <button
+            type="button"
+            className={styles.smallButton}
+            aria-expanded={open}
+            aria-controls="reviewer-change"
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? "Cancel" : "Change"}
+          </button>
+        ) : null}
+      </div>
+      {canChange && open ? (
+        <div id="reviewer-change" className={styles.reviewerForm}>
+          <label htmlFor="new-reviewer" className={styles.fieldLabel}>
+            New reviewer
+          </label>
+          <Select value={reviewerId} onValueChange={setReviewerId}>
+            <SelectTrigger id="new-reviewer" className={styles.select}>
               <SelectValue
                 placeholder={
-                  candidates.isPending
-                    ? "Loading people…"
-                    : options.length === 0
-                      ? "No one else can be added"
-                      : "Choose a person"
+                  candidates.isPending ? "Loading…" : "Choose a reviewer"
                 }
               />
             </SelectTrigger>
@@ -1461,8 +2068,32 @@ function AssigneesPanel({
               ))}
             </SelectContent>
           </Select>
+          <label htmlFor="reviewer-reason" className={styles.fieldLabel}>
+            Reason <span>(required)</span>
+          </label>
+          <textarea
+            id="reviewer-reason"
+            className={styles.textarea}
+            rows={3}
+            maxLength={500}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+          {error ? (
+            <p role="alert" className={styles.error}>
+              {error}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className={styles.primaryButton}
+            disabled={busy || reviewerId === "" || reason.trim() === ""}
+            onClick={() => void submit()}
+          >
+            Change reviewer
+          </button>
         </div>
       ) : null}
-    </section>
+    </>
   );
 }
