@@ -43,7 +43,7 @@
   --a-shadow: 0 1px 2px rgba(45, 19, 34, 0.12);
   --a-heading: var(--font-manrope), var(--font-sans), sans-serif;
   --a-body: var(--font-inter), var(--font-sans), system-ui, sans-serif;
-  --a-mono: var(--font-jetbrains-mono), var(--font-mono), monospace;
+  --a-mono: var(--font-mono), monospace;
   color: var(--a-ink);
   font-family: var(--a-body);
 }
