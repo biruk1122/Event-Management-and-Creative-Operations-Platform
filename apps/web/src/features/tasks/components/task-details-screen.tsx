@@ -46,6 +46,7 @@ import { listEvents } from "@/features/events/api/events-gateway";
 import { taskKeys, useTaskMutations } from "../api/tasks-queries";
 import {
   canActOnAssignedTask,
+  canCreateSubtaskFor,
   canManageAssigneesFor,
   creatorGatedFor,
   hasGrant,
@@ -71,6 +72,7 @@ import {
 } from "../lib/tasks-types";
 
 import { ChecklistSection } from "./checklist-section";
+import { CreateTaskDialog } from "./create-task-dialog";
 
 const PRIORITIES = Object.keys(TASK_PRIORITY_LABELS) as TaskPriority[];
 const NO_RELATED = "__none__";
@@ -132,6 +134,7 @@ function LoadedTaskDetails({
   const [editing, setEditing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [completionNote, setCompletionNote] = useState("");
+  const [subtaskCreateOpen, setSubtaskCreateOpen] = useState(false);
 
   if (details.isPending) {
     return (
@@ -156,6 +159,7 @@ function LoadedTaskDetails({
   const assignedToViewer = isAssignee(task, viewerId);
   const readOnly = isReadOnlyTask(access, task);
   const canEdit = creatorGatedFor(access, "task.update")(task);
+  const canAddSubtask = canCreateSubtaskFor(access, task);
   // Status moves follow the server's lifecycle table: only the moves valid
   // from the current status, and only for people allowed to move the task.
   const statusMoves = canActOnAssignedTask(access, "task.update_status")(task)
@@ -395,7 +399,44 @@ function LoadedTaskDetails({
                 subtasks={subtasks.data?.items ?? []}
                 loading={subtasks.isPending}
                 failed={subtasks.isError}
+                {...(canAddSubtask
+                  ? { onAdd: () => setSubtaskCreateOpen(true) }
+                  : {})}
               />
+              {canAddSubtask ? (
+                <CreateTaskDialog
+                  open={subtaskCreateOpen}
+                  onOpenChange={setSubtaskCreateOpen}
+                  departments={
+                    task.departmentId
+                      ? [
+                          {
+                            id: task.departmentId,
+                            name: "This task's department",
+                          },
+                        ]
+                      : []
+                  }
+                  departmentLocked
+                  parentTaskId={task.id}
+                  loadEligibleAssignees={(departmentId, signal) =>
+                    gateway.listEligibleAssignees(departmentId, signal)
+                  }
+                  onCreate={(values) =>
+                    mutations.create.mutateAsync({
+                      ...values,
+                      parentTaskId: task.id,
+                    })
+                  }
+                  onUploadAttachment={(id, file) =>
+                    mutations.upload.mutateAsync({ id, file })
+                  }
+                  onCreated={() => {
+                    void subtasks.refetch();
+                    void details.refetch();
+                  }}
+                />
+              ) : null}
             </Panel>
           )}
 
@@ -833,17 +874,28 @@ function SubtasksPanel({
   subtasks,
   loading,
   failed,
+  onAdd,
 }: {
   subtasks: readonly Task[];
   loading: boolean;
   failed: boolean;
+  /** Present only when the viewer may create a subtask under this task. */
+  onAdd?: () => void;
 }) {
   if (loading) return null;
   return (
     <section aria-labelledby="subtasks-heading" className="space-y-2">
-      <h2 id="subtasks-heading" className="text-sm font-medium">
-        Subtasks
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="subtasks-heading" className="text-sm font-medium">
+          Subtasks
+        </h2>
+        {onAdd ? (
+          <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+            <Plus aria-hidden="true" data-icon="inline-start" />
+            Add subtask
+          </Button>
+        ) : null}
+      </div>
       {failed ? (
         <p role="alert" className="text-sm">
           Subtasks could not be loaded.

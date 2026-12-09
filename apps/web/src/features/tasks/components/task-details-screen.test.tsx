@@ -41,6 +41,8 @@ vi.mock("../api/tasks-gateway", () => ({
   setTaskReportTo: vi.fn(),
   listEligibleRecipients: vi.fn(),
   uploadTaskFile: vi.fn(),
+  listEligibleAssignees: vi.fn(),
+  createTask: vi.fn(),
 }));
 
 vi.mock("@/features/events/api/events-gateway", () => ({
@@ -173,6 +175,64 @@ describe("task details page", () => {
       name: "TSK-007 · Launch plan",
     });
     expect(link).toHaveAttribute("href", "/tasks/parent-1");
+  });
+
+  it("lets an Admin add a subtask under a task a Super Admin assigned to them", async () => {
+    givenAccess(
+      "ADMIN",
+      [
+        ["task.read", "ORGANIZATION"],
+        ["task.create", "ORGANIZATION"],
+        ["task.assign", "ORGANIZATION"],
+      ],
+      "member-1",
+    );
+    vi.mocked(gateway.listEligibleAssignees).mockResolvedValue([]);
+    renderDetails(taskWith({ parentTaskId: null }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add subtask" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "New subtask" }),
+    ).toBeVisible();
+  });
+
+  it("does not offer Add subtask to an Admin who neither created nor is assigned to the task", async () => {
+    const adminGrants: Array<[string, string]> = [
+      ["task.read", "ORGANIZATION"],
+      ["task.create", "ORGANIZATION"],
+    ];
+    givenAccess("ADMIN", adminGrants, "someone-else");
+    renderDetails(taskWith({ parentTaskId: null }));
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Add subtask" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer Add subtask under a subtask, even to Super Admin", async () => {
+    givenAccess(
+      "SUPER_ADMIN",
+      [
+        ["task.read", "ORGANIZATION"],
+        ["task.create", "ORGANIZATION"],
+      ],
+      "creator-1",
+    );
+    renderDetails(taskWith({ parentTaskId: "parent-1" }));
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Add subtask" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer Add subtask to a Department Member assignee", async () => {
+    givenAccess("DEPARTMENT_MEMBER", [["task.read", "SELF"]], "member-1");
+    renderDetails(taskWith({ parentTaskId: null }));
+    await screen.findByRole("heading", { name: taskWith().title });
+    expect(
+      screen.queryByRole("button", { name: "Add subtask" }),
+    ).not.toBeInTheDocument();
   });
 
   it("gives review only to the designated reviewer, and needs feedback to request changes", async () => {
