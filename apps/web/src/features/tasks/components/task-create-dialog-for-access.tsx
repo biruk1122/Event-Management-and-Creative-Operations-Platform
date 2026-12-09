@@ -8,6 +8,7 @@ import * as gateway from "../api/tasks-gateway";
 import type { AssignableDepartment } from "../api/tasks-gateway";
 import { useTaskMutations } from "../api/tasks-queries";
 import { canCreateTasksForAnyDepartment } from "../lib/task-access";
+import { taskDraftStorageKey } from "../lib/task-create-draft";
 import type { Task } from "../lib/tasks-types";
 
 import { CreateTaskDialog } from "./create-task-dialog";
@@ -39,6 +40,7 @@ export function CreateTaskDialogForAccess({
       onOpenChange={onOpenChange}
       departments={departments}
       departmentLocked={!anyDepartment}
+      draftKey={taskDraftStorageKey(access.userId)}
       loadEligibleAssignees={(departmentId, signal) =>
         gateway.listEligibleAssignees(departmentId, signal)
       }
