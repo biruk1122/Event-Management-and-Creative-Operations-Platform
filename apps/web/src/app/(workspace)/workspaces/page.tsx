@@ -5,16 +5,17 @@ import { WorkSurface } from "@/components/ui/work-surface";
 
 import { createServerApi } from "@/lib/api/server";
 import { WorkspacesScreen } from "@/features/workspaces";
+import { readableKinds } from "@/features/workspaces/lib/workspace-access";
 
 export const metadata: Metadata = { title: "Workspaces" };
 
 /**
  * The connected workspace has no permission key of its own. Reading one is
  * gated by the owning module's read key (event / project / campaign) at
- * organization scope - the same rule `WorkspacesService` enforces - so this
- * management surface opens for anyone who can read at least one of them.
+ * organization scope - the same rule `WorkspacesService` enforces, including
+ * the extra event key, since every user reads events - so this management
+ * surface opens for anyone who can read at least one kind.
  */
-const READ_KEYS = ["event.read", "project.read", "campaign.read"];
 
 export default async function WorkspacesPage() {
   const api = createServerApi({ cookie: (await cookies()).toString() });
@@ -23,10 +24,7 @@ export default async function WorkspacesPage() {
   });
   if (response.status === 401) redirect("/login?next=%2Fworkspaces");
   if (!data) throw new Error("We could not check your permissions. Try again.");
-  const allowed = data.grants.some(
-    (grant) =>
-      READ_KEYS.includes(grant.permissionKey) && grant.scope === "ORGANIZATION",
-  );
+  const allowed = readableKinds(data).length > 0;
 
   return (
     <main className="@container mx-auto max-w-7xl px-5 py-8 sm:px-8">

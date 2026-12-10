@@ -138,8 +138,16 @@ profile are read-gated to the same two groups and are never exposed through `use
 
 An event optionally belongs to one department (`event.departmentId`). An organization-scoped grant
 covers every event; a department-scoped grant covers only the acting user's own department's events.
-A pre-existing event with no department assigned is visible only at organization scope, until an
-organization-scoped `event.update` holder assigns it one (EOM-01).
+Every role views every event and every talent profile through the baseline organization-scoped
+`event.read` and `talent.read`. Creating and changing events and talent belongs to Super Admin and
+Admin only: a Department Manager or Department Member never holds `event.create`, `event.update`,
+`event.delete`, `event.assign_manager`, `event.assign_teams`, `event.transition_status`,
+`event.budget.update`, `talent.create`, `talent.update`, `talent.transition_status`, `talent.assign`
+or `talent.manage_activities`, at any scope (`EVENT_TALENT_MANAGEMENT_KEYS` in
+`department-access.policy.ts` drops them even if a role row grants one). The Production department's
+manager still assigns talent to their own department's events and productions. When creating or
+editing an event, Super Admin and Admin may choose its department (an active one); expenses, the
+Department Manager's budget view and that talent assignment all use it.
 
 ### Expenses
 
@@ -286,7 +294,8 @@ department responds, and accepting creates one CREATIVE task in the target depar
 Independent of role, an authenticated active user holds: `profile.read` and `profile.update` at
 `self`; `directory.read` at `organization`; `dashboard.read`, `notification.read`, `calendar.read`,
 `calendar.create`, `calendar.update`, `calendar.delete`, `todo.create`, `todo.read`, `todo.update`,
-and `todo.delete` at `self`; `meeting.respond`, `meeting.create` and `meeting.update` at `self`
+and `todo.delete` at `self`; `event.read` and `talent.read` at `organization` (every role views
+every event and talent profile, for anyone in an active supported department); `meeting.respond`, `meeting.create` and `meeting.update` at `self`
 (anyone may organize a meeting, invite any active person, and edit, cancel or complete the meetings
 they organize);
 `message.send` and `conversation.create` at `self`; and `conversation.read` and `channel.participate`
@@ -347,9 +356,7 @@ whether Department Managers may also review reports is part of EVE-30 open decis
 | `project.create`, `project.read`, `project.update`, `project.delete`, `project.assign`            | department |
 | `project.transition_status`, `production.budget.read`, `production.budget.update`                 | department |
 | `campaign.read`                                                                                   | department |
-| `event.create`, `event.read`, `event.update`, `event.delete`                                      | department |
-| `event.assign_manager`, `event.assign_teams`, `event.transition_status`                           | department |
-| `event.budget.read`, `event.budget.update`                                                        | department |
+| `event.budget.read` (events themselves are view-only, via the baseline `event.read`)              | department |
 | `expense.create`, `expense.read`, `expense.update`, `expense.submit`, `expense.attachment.create` | department |
 | `supplier.create`, `supplier.read`, `supplier.update`                                             | department |
 | `employee.read`, `employee.create`, `employee.update`, `employee.status.update`                   | department |
@@ -366,7 +373,7 @@ whether Department Managers may also review reports is part of EVE-30 open decis
 `department` scope is the acting user's assigned department. Multi-department and cross-department
 behavior is open in [PC-01](#open-authorization-decisions). PC-04's open question of whether a
 Department Manager may read budgets for their department's work is now resolved for events: they
-hold `event.budget.read`/`event.budget.update` at department scope (EOM-01). `expense.approve` is
+hold `event.budget.read` at department scope, and do not create or change events or their budgets. `expense.approve` is
 not in this row by design - see the Expenses catalog entry above. The `employee.*` grants resolve
 to real access only for the HR & Executive Officer department's own manager, per the Employee
 management catalog entry above - every other Department Manager holds the row but it never
@@ -539,19 +546,19 @@ The acceptance criterion that future roles can be added without code changes is 
 
 ## Open authorization decisions
 
-| ID    | Decision required                                                                                                                                                                                                                                              |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PC-01 | Define scope resolution: how `department`, `team`, `workspace`, and `self` are computed per request; single versus multiple department assignment; cross-department delegation.                                                                                |
-| PC-02 | Decide whether Management/Administrator may perform `user.*` and `role.*` operations, or whether those remain exclusive to Super Admin. SRS 5.2 says "authorized administrators" without naming the role.                                                      |
-| PC-03 | Decide whether events, projects, and campaigns are deleted or archived, and which roles may do so. Coordinate with EVE-30 open decisions OD-02 and OD-03.                                                                                                      |
-| PC-04 | Define budget visibility for Department Managers and for assigned event, project, and campaign managers. Resolved for events: Department Manager holds `event.budget.read`/`update` at department scope (EOM-01). Still open for project and campaign budgets. |
-| PC-05 | Decide audit-log read access for Management and Department Manager roles. Coordinate with EN-07 (EVE-33).                                                                                                                                                      |
-| PC-06 | Define the Talent Manager boundary: whether the role may create tasks, channels, or meetings for talent activities, or only manage talent records and assignments.                                                                                             |
-| PC-07 | Define the entity-manager assignment: its `workspace`-scoped key set, and whether it is a grant or a separate assignment concept, for event, project, campaign, and team managers.                                                                             |
-| PC-08 | Decide the Super Admin representation: an explicit full grant set in seed data versus a superuser bypass flag.                                                                                                                                                 |
-| PC-09 | Define which profile fields a Team Member may change through `profile.update` on their own account.                                                                                                                                                            |
-| PC-10 | Confirm the contents of `directory.read`: the minimum user attributes visible to every authenticated user for assignment and mentions.                                                                                                                         |
-| PC-11 | Decide whether an assigned Team Member receives `event.read`, `project.read`, or `campaign.read` scoped to the records they are assigned to, and the scope value used for that grant.                                                                          |
+| ID    | Decision required                                                                                                                                                                                                                                                                             |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PC-01 | Define scope resolution: how `department`, `team`, `workspace`, and `self` are computed per request; single versus multiple department assignment; cross-department delegation.                                                                                                               |
+| PC-02 | Decide whether Management/Administrator may perform `user.*` and `role.*` operations, or whether those remain exclusive to Super Admin. SRS 5.2 says "authorized administrators" without naming the role.                                                                                     |
+| PC-03 | Decide whether events, projects, and campaigns are deleted or archived, and which roles may do so. Coordinate with EVE-30 open decisions OD-02 and OD-03.                                                                                                                                     |
+| PC-04 | Define budget visibility for Department Managers and for assigned event, project, and campaign managers. Resolved for events: Department Manager holds `event.budget.read` at department scope; only Super Admin and Admin update event budgets. Still open for project and campaign budgets. |
+| PC-05 | Decide audit-log read access for Management and Department Manager roles. Coordinate with EN-07 (EVE-33).                                                                                                                                                                                     |
+| PC-06 | Define the Talent Manager boundary: whether the role may create tasks, channels, or meetings for talent activities, or only manage talent records and assignments.                                                                                                                            |
+| PC-07 | Define the entity-manager assignment: its `workspace`-scoped key set, and whether it is a grant or a separate assignment concept, for event, project, campaign, and team managers.                                                                                                            |
+| PC-08 | Decide the Super Admin representation: an explicit full grant set in seed data versus a superuser bypass flag.                                                                                                                                                                                |
+| PC-09 | Define which profile fields a Team Member may change through `profile.update` on their own account.                                                                                                                                                                                           |
+| PC-10 | Confirm the contents of `directory.read`: the minimum user attributes visible to every authenticated user for assignment and mentions.                                                                                                                                                        |
+| PC-11 | Decide whether an assigned Team Member receives `event.read`, `project.read`, or `campaign.read` scoped to the records they are assigned to, and the scope value used for that grant.                                                                                                         |
 
 ## SRS traceability
 

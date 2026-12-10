@@ -19,6 +19,8 @@ export const EVENT_ERROR = {
   eventHasManagedFiles: "EVENT_HAS_MANAGED_FILES",
   /** The same code the user, department, team, and workspace surfaces use. */
   userNotFound: "USER_NOT_FOUND",
+  /** The same code the department surface uses. */
+  departmentNotFound: "DEPARTMENT_NOT_FOUND",
 } as const;
 
 export function eventNotFound(): HttpException {
@@ -94,6 +96,15 @@ export function eventReminderInvalid(): HttpException {
     error: "Bad Request",
     detail:
       "A reminder requires the event to have a start time set, and may not be later than it.",
+  });
+}
+
+/** The chosen department does not exist or is not active. */
+export function eventDepartmentNotFound(): HttpException {
+  return new NotFoundException({
+    code: EVENT_ERROR.departmentNotFound,
+    error: "Not Found",
+    detail: "The chosen department does not exist or is not active.",
   });
 }
 

@@ -109,6 +109,15 @@ export class CreateEventDto {
   managerId?: string;
 
   @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "The event's department (an active department). Expenses and Production talent assignment use it.",
+  })
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string;
+
+  @ApiPropertyOptional({
     enum: CREATABLE_EVENT_STATUSES,
     default: "PLANNING",
     description:

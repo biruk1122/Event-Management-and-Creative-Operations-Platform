@@ -14,7 +14,10 @@ let status = 200;
 beforeEach(() => {
   access = {
     userId: "a1",
-    grants: [{ permissionKey: "event.read", scope: "ORGANIZATION" }],
+    grants: [
+      { permissionKey: "event.read", scope: "ORGANIZATION" },
+      { permissionKey: "event.assign_manager", scope: "ORGANIZATION" },
+    ],
   } as CurrentAccess;
   status = 200;
   get.mockImplementation(async () => ({ data: access, response: { status } }));
@@ -43,6 +46,21 @@ describe("WorkspacesNavigation", () => {
     access = {
       userId: "a1",
       grants: [{ permissionKey: "project.read", scope: "DEPARTMENT" }],
+    } as CurrentAccess;
+    setup();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(
+      screen.queryByRole("link", { name: "Workspaces" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders nothing for someone who only reads events (every role does)", async () => {
+    access = {
+      userId: "a1",
+      grants: [
+        { permissionKey: "event.read", scope: "ORGANIZATION" },
+        { permissionKey: "talent.read", scope: "ORGANIZATION" },
+      ],
     } as CurrentAccess;
     setup();
     await waitFor(() => expect(get).toHaveBeenCalled());

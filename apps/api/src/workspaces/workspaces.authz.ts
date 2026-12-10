@@ -17,6 +17,12 @@ import { WorkspaceKind } from "../generated/prisma/client.js";
 export interface WorkspacePermissionSet {
   /** View a workspace of this kind and its composition. */
   readonly read: string;
+  /**
+   * A second key also required to view, when the module read key alone is
+   * held by everyone. Every user reads events, but connected event
+   * workspaces stay with the people who manage events.
+   */
+  readonly readAlso?: string;
   /** Create a workspace root of this kind. */
   readonly create: string;
   /** Remove a workspace root of this kind. */
@@ -33,6 +39,7 @@ export interface WorkspacePermissionSet {
 
 const EVENT_PERMISSIONS: WorkspacePermissionSet = {
   read: "event.read",
+  readAlso: "event.assign_manager",
   create: "event.create",
   remove: "event.delete",
   assignManager: "event.assign_manager",

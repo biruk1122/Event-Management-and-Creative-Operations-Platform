@@ -1192,7 +1192,7 @@ describe("talent integrity", () => {
       expect(removed.status).toBe(200);
     });
 
-    it("gets no new talent permissions: the assignment API and the talent directory stay closed to them", async () => {
+    it("can view the talent directory but still cannot assign talent", async () => {
       const talent = await createTalent();
       const eventId = await eventRow({ departmentId: marketingDeptId });
       expect(
@@ -1201,9 +1201,18 @@ describe("talent integrity", () => {
       expect(
         (await as(marketingManager, "get", `/api/v1/talents/${talent.id}`))
           .status,
-      ).toBe(403);
+      ).toBe(200);
       expect(
         (await as(marketingManager, "get", "/api/v1/talents/summary")).status,
+      ).toBe(200);
+      expect(
+        (
+          await as(
+            marketingManager,
+            "patch",
+            `/api/v1/talents/${talent.id}`,
+          ).send({ fullName: "Renamed Talent" })
+        ).status,
       ).toBe(403);
     });
 

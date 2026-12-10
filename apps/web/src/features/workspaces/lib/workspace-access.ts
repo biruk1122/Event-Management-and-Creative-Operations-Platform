@@ -12,6 +12,8 @@ import { WORKSPACE_KINDS, type WorkspaceKind } from "./workspaces-types";
  */
 type ModulePermissions = {
   read: string;
+  /** A second key also required to read (every user reads events). */
+  readAlso?: string;
   create: string;
   remove: string;
   assignManager: string;
@@ -20,6 +22,7 @@ type ModulePermissions = {
 
 const EVENT_PERMISSIONS: ModulePermissions = {
   read: "event.read",
+  readAlso: "event.assign_manager",
   create: "event.create",
   remove: "event.delete",
   assignManager: "event.assign_manager",
@@ -71,7 +74,11 @@ export function canReadKind(
   access: CurrentAccess,
   kind: WorkspaceKind,
 ): boolean {
-  return holds(access.grants, PERMISSIONS_BY_KIND[kind].read, ["ORGANIZATION"]);
+  const keys = PERMISSIONS_BY_KIND[kind];
+  return (
+    holds(access.grants, keys.read, ["ORGANIZATION"]) &&
+    (!keys.readAlso || holds(access.grants, keys.readAlso, ["ORGANIZATION"]))
+  );
 }
 
 /** The kinds the caller can read, in the canonical order. Empty means denied. */

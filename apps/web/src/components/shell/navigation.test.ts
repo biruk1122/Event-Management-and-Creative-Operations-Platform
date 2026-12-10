@@ -126,7 +126,7 @@ describe("shell destinations", () => {
       "/departments",
     ]);
   });
-  it("hides event/expense/supplier/production/campaign/partner nav for the HR & Executive Officer department manager", () => {
+  it("hides expense/supplier/production/campaign/partner nav, but not events, for the HR & Executive Officer department manager", () => {
     const keys = [
       "event.read",
       "expense.read",
@@ -148,7 +148,8 @@ describe("shell destinations", () => {
     );
     // "/shared-with-me" is the one destination every authenticated active
     // employee reaches regardless of grants - it survives the HR hiding rule.
-    expect(hrItems.map((i) => i.href)).toEqual(["/shared-with-me"]);
+    // Events are viewable by every role, HR included.
+    expect(hrItems.map((i) => i.href)).toEqual(["/events", "/shared-with-me"]);
 
     // The identical grants, held by a manager of any other department,
     // still reach every one of these screens (the grants themselves are
@@ -280,5 +281,20 @@ describe("Promotion workspace entry (EVE-229)", () => {
     expect(promotionWorkspace({ ...access([]), role: "SUPER_ADMIN" })).toBe(
       true,
     );
+  });
+});
+
+describe("events and talent for every role", () => {
+  it("shows Events and Talent to a Department Member holding the baseline reads", () => {
+    const items = destinations(
+      access(
+        [
+          { permissionKey: "event.read", scope: "ORGANIZATION" },
+          { permissionKey: "talent.read", scope: "ORGANIZATION" },
+        ],
+        { id: "dept-hr", name: "HR & Executive Officer", active: true },
+      ),
+    ).map((item) => item.href);
+    expect(items).toEqual(expect.arrayContaining(["/events", "/talent"]));
   });
 });

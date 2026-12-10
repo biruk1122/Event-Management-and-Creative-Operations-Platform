@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CreateEventDialog } from "./create-event-dialog";
 import type { SaveEventOutcome } from "../lib/events-outcome";
 import type {
+  AssignableDepartment,
   AssignableTeam,
   AssignableUser,
   Event,
@@ -20,6 +21,10 @@ const MANAGERS: AssignableUser[] = [
   },
 ];
 const TEAMS: AssignableTeam[] = [{ id: "t1", name: "Production" }];
+const DEPARTMENTS: AssignableDepartment[] = [
+  { id: "d1", name: "Marketing", active: true },
+  { id: "d2", name: "Closed Unit", active: false },
+];
 
 function created(): Event {
   return {
@@ -49,7 +54,11 @@ function created(): Event {
 function setup(
   onCreate: (...args: unknown[]) => Promise<SaveEventOutcome> = () =>
     Promise.resolve({ status: "success", event: created() }),
-  permissions: { canAssignTeams?: boolean; canUpdateBudget?: boolean } = {},
+  permissions: {
+    canAssignTeams?: boolean;
+    canUpdateBudget?: boolean;
+    canChooseDepartment?: boolean;
+  } = {},
 ) {
   const onOpenChange = vi.fn();
   const onCreated = vi.fn();
@@ -61,6 +70,8 @@ function setup(
       teams={TEAMS}
       canAssignTeams={permissions.canAssignTeams ?? false}
       canUpdateBudget={permissions.canUpdateBudget ?? false}
+      departments={DEPARTMENTS}
+      canChooseDepartment={permissions.canChooseDepartment ?? false}
       onCreate={onCreate}
       onCreated={onCreated}
     />,
@@ -226,5 +237,79 @@ describe("CreateEventDialog", () => {
     ).toBeVisible();
     expect(onCreated).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it("lets an organization-wide creator choose an active department", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn((): Promise<SaveEventOutcome> =>
+      Promise.resolve({ status: "success", event: created() }),
+    );
+    setup(onCreate, { canChooseDepartment: true });
+
+    await user.type(screen.getByLabelText("Event name *"), "Expo");
+    fireEvent.change(screen.getByLabelText("Start date *"), {
+      target: { value: "2026-10-02" },
+    });
+    fireEvent.change(screen.getByLabelText("End date *"), {
+      target: { value: "2026-10-02" },
+    });
+    await user.click(screen.getByRole("combobox", { name: "Department" }));
+    expect(
+      screen.queryByRole("option", { name: "Closed Unit" }),
+    ).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: "Marketing" }));
+    await user.click(screen.getByRole("button", { name: "Create event" }));
+
+    await waitFor(() =>
+      expect(onCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ departmentId: "d1" }),
+      ),
+    );
+  });
+
+  it("hides the department without the organization-wide permission", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn((): Promise<SaveEventOutcome> =>
+      Promise.resolve({ status: "success", event: created() }),
+    );
+    setup(onCreate);
+
+    expect(screen.queryByLabelText("Department")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Event name *"), "Plain");
+    fireEvent.change(screen.getByLabelText("Start date *"), {
+      target: { value: "2026-10-02" },
+    });
+    fireEvent.change(screen.getByLabelText("End date *"), {
+      target: { value: "2026-10-02" },
+    });
+    await user.click(screen.getByRole("button", { name: "Create event" }));
+
+    await waitFor(() =>
+      expect(onCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ departmentId: null }),
+      ),
+    );
+  });
+
+  it("explains a department that no longer exists", async () => {
+    const user = userEvent.setup();
+    setup(() => Promise.resolve({ status: "department_not_found" }), {
+      canChooseDepartment: true,
+    });
+
+    await user.type(screen.getByLabelText("Event name *"), "Expo");
+    fireEvent.change(screen.getByLabelText("Start date *"), {
+      target: { value: "2026-10-02" },
+    });
+    fireEvent.change(screen.getByLabelText("End date *"), {
+      target: { value: "2026-10-02" },
+    });
+    await user.click(screen.getByRole("button", { name: "Create event" }));
+
+    expect(
+      await screen.findByText(
+        "That department no longer exists or is inactive. Pick another.",
+      ),
+    ).toBeVisible();
   });
 });

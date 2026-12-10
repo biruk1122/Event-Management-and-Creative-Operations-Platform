@@ -1128,18 +1128,24 @@ describe("event management API", () => {
       expect(feed.map((item) => item.subject)).toContain("Load-in");
     });
 
-    it("shows task and talent activity by department scope, and hides talent from managers", async () => {
+    it("shows task activity by department scope, and talent activity to everyone who reads talent", async () => {
       const manager = await userWithRole(
         "viewer@events.test",
         "Department Manager",
         departmentId,
       );
-      const own = await as(manager, "post", "/api/v1/events").send({
-        name: "Activity visibility",
+      // Department Managers only view events; Super Admin creates this one
+      // for the manager's department.
+      const refusedCreate = await as(manager, "post", "/api/v1/events").send({
+        name: "Refused",
         eventType: "OTHER",
       });
-      expect(own.status).toBe(201);
-      const created = body<EventBody>(own);
+      expect(refusedCreate.status).toBe(403);
+      const created = await createEvent();
+      await prisma.event.update({
+        where: { id: created.id },
+        data: { departmentId },
+      });
       const otherDepartment = await prisma.department.create({
         data: { name: `Finance ${Math.random().toString(36).slice(2)}` },
       });
@@ -1184,8 +1190,14 @@ describe("event management API", () => {
           metadata: { workId: created.id, assignmentKind: "EVENT" },
         },
       });
-      const milestone = await as(
+      const refusedMilestone = await as(
         manager,
+        "post",
+        `/api/v1/events/${created.id}/milestones`,
+      ).send({ name: "Refused", dueDate: "2030-06-01" });
+      expect(refusedMilestone.status).toBe(403);
+      const milestone = await as(
+        superAdmin,
         "post",
         `/api/v1/events/${created.id}/milestones`,
       ).send({ name: "Visible", dueDate: "2030-06-01" });
@@ -1201,8 +1213,8 @@ describe("event management API", () => {
       expect(
         managerActions.filter((action) => action === "task.assignee_added"),
       ).toHaveLength(1);
-      // The manager holds no talent scope, so no talent line appears.
-      expect(managerActions).not.toContain("talent.assignment.created");
+      // Every role reads talent, so the talent line is shown to the manager.
+      expect(managerActions).toContain("talent.assignment.created");
 
       const asAdmin = body<Activity[]>(await as(superAdmin, "get", url));
       expect(
@@ -1213,61 +1225,74 @@ describe("event management API", () => {
       );
     });
 
-    it("keeps a department manager inside their own department's events", async () => {
+    it("lets a department manager view every event but create or change none", async () => {
       const manager = await userWithRole(
         "dept-manager@events.test",
         "Department Manager",
         departmentId,
       );
-      const own = await as(manager, "post", "/api/v1/events").send({
+      const createAttempt = await as(manager, "post", "/api/v1/events").send({
         name: "Own department event",
         eventType: "OTHER",
       });
-      expect(own.status).toBe(201);
-      const ownEvent = body<EventBody>(own);
-      expect(ownEvent.departmentId).toBe(departmentId);
-      const ownMilestone = await as(
-        manager,
-        "post",
-        `/api/v1/events/${ownEvent.id}/milestones`,
-      ).send({ name: "Own milestone", dueDate: "2030-06-01" });
-      expect(ownMilestone.status).toBe(201);
+      expect(createAttempt.status).toBe(403);
 
+      const ownEvent = await createEvent();
+      await prisma.event.update({
+        where: { id: ownEvent.id },
+        data: { departmentId },
+      });
       const foreign = await createEvent();
       expect(foreign.departmentId).toBeNull();
       const foreignMilestone = body<Milestone>(
         await addMilestone(foreign.id, "Organization only"),
       );
-      const refused = [403, 404];
-      const foreignBase = `/api/v1/events/${foreign.id}`;
-      for (const path of [
-        foreignBase,
-        `${foreignBase}/overview`,
-        `${foreignBase}/activity`,
-        `${foreignBase}/milestones`,
-      ]) {
-        expect(refused).toContain((await as(manager, "get", path)).status);
+      for (const event of [ownEvent, foreign]) {
+        const base = `/api/v1/events/${event.id}`;
+        for (const path of [
+          base,
+          `${base}/overview`,
+          `${base}/activity`,
+          `${base}/milestones`,
+        ]) {
+          const response = await as(manager, "get", path);
+          expect(response.status, path).toBe(200);
+        }
+        const addAttempt = await as(manager, "post", `${base}/milestones`).send(
+          { name: "Refused", dueDate: "2030-06-01" },
+        );
+        expect(addAttempt.status).toBe(403);
+        const editEvent = await as(manager, "patch", base).send({
+          name: "Refused",
+        });
+        expect(editEvent.status).toBe(403);
+        const transition = await as(manager, "post", `${base}/transition`).send(
+          { status: "READY" },
+        );
+        expect(transition.status).toBe(403);
+        const budget = await as(manager, "put", `${base}/budget`).send({
+          amount: 10,
+          currency: "ETB",
+        });
+        expect(budget.status).toBe(403);
+        expect((await as(manager, "delete", base)).status).toBe(403);
       }
-      const addAttempt = await as(
-        manager,
-        "post",
-        `${foreignBase}/milestones`,
-      ).send({ name: "Refused", dueDate: "2030-06-01" });
-      expect(refused).toContain(addAttempt.status);
+      const list = body<{ items: EventBody[] }>(
+        await as(manager, "get", "/api/v1/events?pageSize=100"),
+      );
+      const ids = list.items.map((item) => item.id);
+      expect(ids).toEqual(expect.arrayContaining([ownEvent.id, foreign.id]));
+
       const editMilestone = await as(
         manager,
         "patch",
-        `${foreignBase}/milestones/${foreignMilestone.id}`,
+        `/api/v1/events/${foreign.id}/milestones/${foreignMilestone.id}`,
       ).send({ name: "Refused" });
-      expect(refused).toContain(editMilestone.status);
-      const editEvent = await as(manager, "patch", foreignBase).send({
-        name: "Refused",
-      });
-      expect(refused).toContain(editEvent.status);
+      expect(editMilestone.status).toBe(403);
 
       // A milestone is never reachable through another event's path.
       const crossed = await as(
-        manager,
+        superAdmin,
         "patch",
         `/api/v1/events/${ownEvent.id}/milestones/${foreignMilestone.id}`,
       ).send({ name: "Crossed" });
@@ -1279,6 +1304,109 @@ describe("event management API", () => {
       });
       expect(untouched.name).toBe("Organization only");
       expect(untouched.eventId).toBe(foreign.id);
+      const unchanged = await prisma.event.findUniqueOrThrow({
+        where: { id: ownEvent.id },
+      });
+      expect(unchanged.name).toBe(ownEvent.name);
+    });
+
+    it("lets Super Admin and Admin choose, change and clear an event's department", async () => {
+      const admin = await userWithRole(
+        "admin-department@events.test",
+        "Admin",
+        departmentId,
+      );
+      const other = await prisma.department.create({
+        data: { name: `Marketing ${Math.random().toString(36).slice(2)}` },
+      });
+
+      const chosen = await createEvent(superAdmin, { departmentId });
+      expect(chosen.departmentId).toBe(departmentId);
+      const byAdmin = await createEvent(admin, { departmentId: other.id });
+      expect(byAdmin.departmentId).toBe(other.id);
+      expect((await createEvent(admin)).departmentId).toBeNull();
+
+      const moved = await as(
+        admin,
+        "patch",
+        `/api/v1/events/${chosen.id}`,
+      ).send({ departmentId: other.id });
+      expect(moved.status).toBe(200);
+      expect(body<EventBody>(moved).departmentId).toBe(other.id);
+
+      const cleared = await as(
+        superAdmin,
+        "patch",
+        `/api/v1/events/${chosen.id}`,
+      ).send({ departmentId: null });
+      expect(cleared.status).toBe(200);
+      expect(body<EventBody>(cleared).departmentId).toBeNull();
+      const stored = await prisma.event.findUniqueOrThrow({
+        where: { id: chosen.id },
+      });
+      expect(stored.departmentId).toBeNull();
+
+      // A patch without the field leaves the department alone.
+      await as(superAdmin, "patch", `/api/v1/events/${byAdmin.id}`).send({
+        name: "Renamed only",
+      });
+      expect(
+        (await prisma.event.findUniqueOrThrow({ where: { id: byAdmin.id } }))
+          .departmentId,
+      ).toBe(other.id);
+    });
+
+    it("rejects an unknown or deactivated department, and a department manager's choice", async () => {
+      const inactive = await prisma.department.create({
+        data: {
+          name: `Closed ${Math.random().toString(36).slice(2)}`,
+          deactivatedAt: new Date(),
+        },
+      });
+      for (const candidate of [UUID, inactive.id]) {
+        const create = await as(superAdmin, "post", "/api/v1/events").send({
+          name: "Nowhere",
+          eventType: "OTHER",
+          departmentId: candidate,
+        });
+        expect(create.status).toBe(404);
+        expect(body<ProblemBody>(create).code).toBe("DEPARTMENT_NOT_FOUND");
+      }
+
+      const malformed = await as(superAdmin, "post", "/api/v1/events").send({
+        name: "Nowhere",
+        eventType: "OTHER",
+        departmentId: "not-a-uuid",
+      });
+      expect(malformed.status).toBe(400);
+      expect(body<ProblemBody>(malformed).code).toBe("VALIDATION_ERROR");
+
+      const event = await createEvent(superAdmin, { departmentId });
+      const patch = await as(
+        superAdmin,
+        "patch",
+        `/api/v1/events/${event.id}`,
+      ).send({ departmentId: inactive.id });
+      expect(patch.status).toBe(404);
+      expect(body<ProblemBody>(patch).code).toBe("DEPARTMENT_NOT_FOUND");
+
+      const manager = await userWithRole(
+        "manager-department@events.test",
+        "Department Manager",
+        departmentId,
+      );
+      const managerPatch = await as(
+        manager,
+        "patch",
+        `/api/v1/events/${event.id}`,
+      ).send({ departmentId: null });
+      expect(managerPatch.status).toBe(403);
+
+      const untouched = await prisma.event.findUniqueOrThrow({
+        where: { id: event.id },
+      });
+      expect(untouched.departmentId).toBe(departmentId);
+      expect(await prisma.event.count({ where: { name: "Nowhere" } })).toBe(0);
     });
   });
 

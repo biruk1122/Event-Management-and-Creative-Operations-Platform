@@ -412,31 +412,31 @@ test.describe("Talent management — end to end", () => {
     });
   });
 
-  test.describe("denied journey", () => {
-    // Department Manager cannot use organization-scoped talent administration.
+  test.describe("view-only journey", () => {
+    // A Department Manager reads talent but cannot create or change it.
     test.use({ storageState: authStatePath("deptManager") });
 
-    test("a caller without talent grants cannot see, open, or drive talent management", async ({
+    test("a Department Manager can view talent but cannot create or change it", async ({
       page,
     }) => {
       await page.goto("/");
       await expect(
         page.getByRole("link", { name: "Talent", exact: true }),
-      ).toHaveCount(0);
+      ).toBeVisible();
 
       await page.goto("/talent");
       await expect(
-        page.getByText("You do not have access to this area."),
+        page.getByText("Talent profiles", { exact: true }),
       ).toBeVisible();
       await expect(
-        page.getByRole("combobox", { name: "Filter by type" }),
+        page.getByText("You do not have access to this area."),
       ).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "Add talent" }),
       ).toHaveCount(0);
 
       const list = await page.request.get(`${apiBaseUrl}/api/v1/talents`);
-      expect(list.status()).toBe(403);
+      expect(list.status()).toBe(200);
 
       // Highest-risk path: a direct, correctly-formed privileged mutation is
       // refused with a stable code and writes nothing.

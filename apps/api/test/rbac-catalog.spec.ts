@@ -1,9 +1,45 @@
 import { describe, expect, it } from "vitest";
 
-import { ADMIN_ORGANIZATION_PERMISSION_KEYS } from "../src/common/security/department-access.policy.js";
-import { PERMISSIONS, ROLE_DEFINITIONS } from "../src/rbac/rbac-catalog.js";
+import {
+  ADMIN_ORGANIZATION_PERMISSION_KEYS,
+  EVENT_TALENT_MANAGEMENT_KEYS,
+} from "../src/common/security/department-access.policy.js";
+import {
+  BASELINE_GRANTS,
+  PERMISSIONS,
+  ROLE_DEFINITIONS,
+} from "../src/rbac/rbac-catalog.js";
 
 describe("rbac catalog", () => {
+  it("lets every user read every event and talent, and gives managers and members no event or talent management", () => {
+    expect(BASELINE_GRANTS).toEqual(
+      expect.arrayContaining([
+        { permissionKey: "event.read", scope: "ORGANIZATION" },
+        { permissionKey: "talent.read", scope: "ORGANIZATION" },
+      ]),
+    );
+    for (const name of ["Department Manager", "Department Member"]) {
+      const role = ROLE_DEFINITIONS.find((item) => item.name === name);
+      expect(role).toBeDefined();
+      expect(
+        role!.grants.filter((grant) =>
+          (EVENT_TALENT_MANAGEMENT_KEYS as readonly string[]).includes(
+            grant.permissionKey,
+          ),
+        ),
+      ).toEqual([]);
+    }
+    const admin = ROLE_DEFINITIONS.find((role) => role.name === "Admin");
+    expect(admin!.grants).toEqual(
+      expect.arrayContaining(
+        EVENT_TALENT_MANAGEMENT_KEYS.map((permissionKey) => ({
+          permissionKey,
+          scope: "ORGANIZATION",
+        })),
+      ),
+    );
+  });
+
   it("grants Department Manager leave.read alongside leave.review and leave.grant.manage", () => {
     const departmentManager = ROLE_DEFINITIONS.find(
       (role) => role.name === "Department Manager",

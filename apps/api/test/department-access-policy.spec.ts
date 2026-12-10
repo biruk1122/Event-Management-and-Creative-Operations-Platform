@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ADMIN_ORGANIZATION_PERMISSION_KEYS,
+  EVENT_TALENT_MANAGEMENT_KEYS,
+  ORGANIZATION_READ_FOR_EVERYONE_KEYS,
   constrainDepartmentGrants,
   platformRole,
   supportedDepartment,
@@ -73,12 +75,12 @@ describe("department access policy", () => {
     expect(constrainDepartmentGrants(context, grants)).toEqual([grants[0]]);
   });
 
-  describe("Admin", () => {
-    const orgGrant = (permissionKey: string) => ({
-      permissionKey,
-      scope: "ORGANIZATION" as const,
-    });
+  const orgGrant = (permissionKey: string) => ({
+    permissionKey,
+    scope: "ORGANIZATION" as const,
+  });
 
+  describe("Admin", () => {
     it("keeps organization grants only for the explicit coordination allow-list", () => {
       const allowed = ADMIN_ORGANIZATION_PERMISSION_KEYS.map(orgGrant);
       const forbidden = [
@@ -158,20 +160,90 @@ describe("department access policy", () => {
       ).toEqual([profile[0]]);
     });
 
-    it("does not widen manager or member grants", () => {
+    it("does not widen manager or member grants beyond the everyone-reads", () => {
       const allowed = ADMIN_ORGANIZATION_PERMISSION_KEYS.map(orgGrant);
+      // Only the organization-wide event and talent reads every role holds.
+      const everyoneReads = [orgGrant("talent.read"), orgGrant("event.read")];
       expect(
         constrainDepartmentGrants(
           { role: "DEPARTMENT_MANAGER", department },
           allowed,
         ),
-      ).toEqual([]);
+      ).toEqual(everyoneReads);
       expect(
         constrainDepartmentGrants(
           { role: "DEPARTMENT_MEMBER", department },
           allowed,
         ),
+      ).toEqual(everyoneReads);
+    });
+  });
+
+  describe("events and talent", () => {
+    const managementKeys = EVENT_TALENT_MANAGEMENT_KEYS.flatMap((key) =>
+      (["ORGANIZATION", "DEPARTMENT", "SELF"] as const).map((scope) => ({
+        permissionKey: key,
+        scope,
+      })),
+    );
+
+    it("keeps the organization-wide event and talent reads for every role", () => {
+      const reads = ORGANIZATION_READ_FOR_EVERYONE_KEYS.map(orgGrant);
+      for (const role of [
+        "ADMIN",
+        "DEPARTMENT_MANAGER",
+        "DEPARTMENT_MEMBER",
+      ] as const) {
+        expect(constrainDepartmentGrants({ role, department }, reads)).toEqual(
+          reads,
+        );
+      }
+    });
+
+    it("gives no event or talent read to an account without a supported department", () => {
+      const reads = ORGANIZATION_READ_FOR_EVERYONE_KEYS.map(orgGrant);
+      expect(
+        constrainDepartmentGrants(
+          { role: "DEPARTMENT_MEMBER", department: null },
+          reads,
+        ),
       ).toEqual([]);
+      expect(
+        constrainDepartmentGrants({ role: null, department }, reads),
+      ).toEqual([]);
+    });
+
+    it("never lets a Department Manager or Member create or change events and talent, whatever the role row says", () => {
+      for (const role of ["DEPARTMENT_MANAGER", "DEPARTMENT_MEMBER"] as const) {
+        expect(
+          constrainDepartmentGrants({ role, department }, managementKeys),
+        ).toEqual([]);
+      }
+    });
+
+    it("keeps event and talent management for Admin and Super Admin", () => {
+      const orgManagement = EVENT_TALENT_MANAGEMENT_KEYS.map(orgGrant);
+      expect(
+        constrainDepartmentGrants({ role: "ADMIN", department }, orgManagement),
+      ).toEqual(orgManagement);
+      expect(
+        constrainDepartmentGrants(
+          { role: "SUPER_ADMIN", department: null },
+          orgManagement,
+        ),
+      ).toEqual(orgManagement);
+    });
+
+    it("keeps a Department Manager's department event budget read", () => {
+      const budgetRead = {
+        permissionKey: "event.budget.read",
+        scope: "DEPARTMENT" as const,
+      };
+      expect(
+        constrainDepartmentGrants({ role: "DEPARTMENT_MANAGER", department }, [
+          budgetRead,
+        ]),
+      ).toEqual([budgetRead]);
     });
   });
 });

@@ -117,13 +117,9 @@ export function destinations(access: CurrentAccess): Destination[] {
     "attendance",
   );
   add(canEnterLeave(access), "/leave" as Route, "Leave", "Work", "leave");
-  add(
-    canReadEvents(access) && !isHrDepartment,
-    "/events",
-    "Events",
-    "Work",
-    "events",
-  );
+  // Every role views events (create and edit stay with Super Admin and Admin),
+  // so unlike the department tools below, HR sees Events too.
+  add(canReadEvents(access), "/events", "Events", "Work", "events");
   add(
     canReadExpenses(access) && !isHrDepartment,
     "/expenses",

@@ -76,6 +76,7 @@ describe("talent assignments API", () => {
   let admin: Principal;
   let productionManager: Principal;
   let member: Principal;
+  let departmentMember: Principal;
   let talentManagerId: string;
   let productionDeptId: string;
   let marketingDeptId: string;
@@ -170,6 +171,11 @@ describe("talent assignments API", () => {
       productionDeptId,
     );
     member = await seedUser("member@assign.test", "Department Member");
+    departmentMember = await seedUser(
+      "dept-member@assign.test",
+      "Department Member",
+      marketingDeptId,
+    );
     talentManagerId = (
       await seedUser("talent-manager@assign.test", "Super Admin")
     ).userId;
@@ -597,7 +603,7 @@ describe("talent assignments API", () => {
   });
 
   describe("Production Manager scope", () => {
-    it("assigns to events in their own department only, and sees only that department's assignments", async () => {
+    it("assigns to events in their own department only, and sees every assignment", async () => {
       const talent = await createTalent();
       const own = await eventRow({ departmentId: productionDeptId });
       const other = await eventRow({
@@ -638,7 +644,11 @@ describe("talent assignments API", () => {
           `/api/v1/talents/${talent.id}/assignments`,
         )
       ).body as AssignmentBody[];
-      expect(visible.map((row) => row.workId)).toEqual([own]);
+      // Every role reads talent in full, so the other department's assignment
+      // is visible; assigning stays limited to their own department.
+      expect(visible.map((row) => row.workId).sort()).toEqual(
+        [own, other].sort(),
+      );
     });
 
     it("assigns to productions in their own department and never to promotional activities", async () => {
@@ -664,7 +674,7 @@ describe("talent assignments API", () => {
       expect(refused.status).toBe(403);
     });
 
-    it("reads talent with contact details hidden, and cannot create or edit talent", async () => {
+    it("reads talent with contact details, and cannot create or edit talent", async () => {
       const talent = await createTalent();
       const read = await as(
         productionManager,
@@ -674,9 +684,10 @@ describe("talent assignments API", () => {
       expect(read.status).toBe(200);
       expect(read.body).toMatchObject({
         id: talent.id,
-        email: null,
-        phone: null,
+        email: "talent-contact@assign.test",
+        phone: talent.phone,
       });
+      expect(talent.phone).toBeTruthy();
 
       const create = await as(
         productionManager,
@@ -692,7 +703,7 @@ describe("talent assignments API", () => {
       expect(update.status).toBe(403);
     });
 
-    it("shows a Production Manager only the history of their department's assignments", async () => {
+    it("shows a Production Manager the full talent history", async () => {
       const talent = await createTalent();
       const own = await eventRow({ departmentId: productionDeptId });
       const other = await eventRow({
@@ -734,11 +745,11 @@ describe("talent assignments API", () => {
       expect(
         full.filter((entry) => entry.type === "ASSIGNMENT_CREATED"),
       ).toHaveLength(2);
+      // Every role reads talent in full, so the history matches Super Admin's.
       expect(
         scoped.filter((entry) => entry.type === "ASSIGNMENT_CREATED"),
-      ).toHaveLength(1);
-      // Profile-level entries have no assignment and stay hidden from the scoped view.
-      expect(scoped.every((entry) => entry.assignmentId !== null)).toBe(true);
+      ).toHaveLength(2);
+      expect(scoped).toEqual(full);
     });
 
     it("lists only the works they may assign to", async () => {
@@ -766,7 +777,59 @@ describe("talent assignments API", () => {
   });
 
   describe("other roles", () => {
-    it("denies a Department Member any talent assignment access", async () => {
+    it("lets a Department Member in a department view talent but never change or assign it", async () => {
+      const talent = await createTalent();
+      const read = await as(
+        departmentMember,
+        "get",
+        `/api/v1/talents/${talent.id}`,
+      );
+      expect(read.status).toBe(200);
+      expect(read.body).toMatchObject({
+        id: talent.id,
+        email: "talent-contact@assign.test",
+      });
+      const list = await as(departmentMember, "get", "/api/v1/talents");
+      expect(list.status).toBe(200);
+      expect(
+        (
+          await as(
+            departmentMember,
+            "get",
+            `/api/v1/talents/${talent.id}/assignments`,
+          )
+        ).status,
+      ).toBe(200);
+
+      const create = await as(departmentMember, "post", "/api/v1/talents").send(
+        { fullName: "Blocked", type: "MUSICIAN" },
+      );
+      expect(create.status).toBe(403);
+      const update = await as(
+        departmentMember,
+        "patch",
+        `/api/v1/talents/${talent.id}`,
+      ).send({ fullName: "Blocked" });
+      expect(update.status).toBe(403);
+      const transition = await as(
+        departmentMember,
+        "post",
+        `/api/v1/talents/${talent.id}/transition`,
+      ).send({ status: "INACTIVE" });
+      expect(transition.status).toBe(403);
+      const eventId = await eventRow({ departmentId: marketingDeptId });
+      expect(
+        (
+          await assign(departmentMember, talent.id, {
+            kind: "EVENT",
+            workId: eventId,
+            role: "Lead",
+          })
+        ).status,
+      ).toBe(403);
+    });
+
+    it("denies a Department Member without a department any talent access", async () => {
       const talent = await createTalent();
       expect(
         (await as(member, "get", `/api/v1/talents/${talent.id}/assignments`))

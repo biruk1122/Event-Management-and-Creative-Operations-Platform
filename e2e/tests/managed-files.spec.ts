@@ -162,12 +162,12 @@ test.describe("Secure event-file management — end to end", () => {
     });
   });
 
-  test.describe("denied journey", () => {
-    // Department Managers can now read their department's events (EOM-01).
-    // A Department Member without event grants must still be fully denied.
+  test.describe("view-only journey", () => {
+    // Every role reads events and their files; only Super Admin and Admin
+    // change events, so a Department Member cannot attach a file.
     test.use({ storageState: authStatePath("restrictedMember") });
 
-    test("a member without event grants cannot discover or create attachments for an event", async ({
+    test("a member can view an event's files but cannot attach one", async ({
       page,
     }) => {
       const owner = await request.newContext({
@@ -190,12 +190,12 @@ test.describe("Secure event-file management — end to end", () => {
         await page.goto("/events");
         await expect(
           page.getByText("You do not have access to this area."),
-        ).toBeVisible();
+        ).toHaveCount(0);
 
         const list = await page.request.get(
           `${apiBaseUrl}/api/v1/events/${eventId}/files`,
         );
-        expect(list.status()).toBe(403);
+        expect(list.status()).toBe(200);
 
         const deniedFilename = "not-authorized.pdf";
         const createIntent = await page.request.post(

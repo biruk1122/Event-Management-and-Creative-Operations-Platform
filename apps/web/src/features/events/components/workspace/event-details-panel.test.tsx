@@ -372,4 +372,50 @@ describe("EventDetailsPanel", () => {
     expect(screen.getByText("Current: 1200.00 GBP")).toBeVisible();
     expect(screen.queryByLabelText("Amount")).not.toBeInTheDocument();
   });
+
+  it("lets an organization-wide editor change or clear the department", async () => {
+    const user = userEvent.setup();
+    const props = renderDialog({
+      canChooseDepartment: true,
+      departments: [
+        { id: "d1", name: "Marketing", active: true },
+        { id: "d2", name: "Production", active: true },
+        { id: "d3", name: "Closed Unit", active: false },
+      ],
+      getEvent: vi.fn((): Promise<Event | null> =>
+        Promise.resolve(makeEvent({ departmentId: "d1" })),
+      ),
+    });
+    await waitForLoaded();
+
+    await user.click(screen.getByRole("combobox", { name: "Department" }));
+    expect(
+      screen.queryByRole("option", { name: "Closed Unit" }),
+    ).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: "Production" }));
+    await user.click(screen.getByRole("button", { name: "Save details" }));
+
+    await waitFor(() =>
+      expect(props.onUpdate).toHaveBeenCalledWith(
+        "evt-1",
+        expect.objectContaining({ departmentId: "d2" }),
+      ),
+    );
+  });
+
+  it("neither shows nor sends the department without the organization-wide permission", async () => {
+    const user = userEvent.setup();
+    const props = renderDialog({
+      departments: [{ id: "d1", name: "Marketing", active: true }],
+    });
+    await waitForLoaded();
+
+    expect(screen.queryByLabelText("Department")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save details" }));
+
+    await waitFor(() => expect(props.onUpdate).toHaveBeenCalled());
+    expect(vi.mocked(props.onUpdate).mock.calls[0]?.[1]).not.toHaveProperty(
+      "departmentId",
+    );
+  });
 });

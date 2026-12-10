@@ -560,7 +560,7 @@ describe("event workspace: teams and talents", () => {
       expect(edited.status).toBe(200);
     });
 
-    it("keeps Department Manager event visibility inside their own department", async () => {
+    it("lets a Department Manager view events in every department", async () => {
       const manager = await createPrincipal(
         `dm-scope-${rand()}@workspace.test`,
         "Department Manager",
@@ -578,8 +578,9 @@ describe("event workspace: teams and talents", () => {
       const ids = (list.body as { items: { id: string }[] }).items.map(
         (item) => item.id,
       );
+      // Every role views every event; managing them stays with Admin.
       expect(ids).toContain(own);
-      expect(ids).not.toContain(elsewhere);
+      expect(ids).toContain(elsewhere);
     });
 
     it("restores the event grants on an existing Admin role when the seed runs", async () => {
@@ -740,7 +741,7 @@ describe("event workspace: teams and talents", () => {
       expect(other.members).toEqual([]);
     });
 
-    it("a department member cannot read or assign talent on the event", async () => {
+    it("a department member can read but not assign talent on the event", async () => {
       const memberPrincipal = await createPrincipal(
         `mem-${rand()}@workspace.test`,
         "Department Member",
@@ -754,18 +755,18 @@ describe("event workspace: teams and talents", () => {
         "get",
         `/api/v1/events/${eventId}/talents`,
       );
-      expect(read.status).not.toBe(200);
+      expect(read.status).toBe(200);
       const write = await as(
         memberPrincipal,
         "post",
         `/api/v1/events/${eventId}/talents`,
       ).send({ talentId, role: "Lead" });
-      expect(write.status).not.toBe(201);
+      expect(write.status).toBe(403);
     });
 
-    it("a department manager without talent grants cannot read or assign talent on their own event", async () => {
+    it("a department manager outside Production can read but not assign talent on their own event", async () => {
       // Marketing is not the Production department, so this manager is not a
-      // Production Manager and holds no talent grants.
+      // Production Manager: they read talent like everyone, but cannot assign.
       const marketing =
         (await prisma.department.findFirst({ where: { name: "Marketing" } })) ??
         (await prisma.department.create({ data: { name: "Marketing" } }));
@@ -782,7 +783,7 @@ describe("event workspace: teams and talents", () => {
         "get",
         `/api/v1/events/${eventId}/talents`,
       );
-      expect(read.status).toBe(403);
+      expect(read.status).toBe(200);
       const write = await as(
         manager,
         "post",

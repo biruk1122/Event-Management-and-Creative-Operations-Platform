@@ -110,6 +110,9 @@ export interface AssignableTeam {
 export interface AssignableDepartment {
   id: string;
   name: string;
+  /** Only an active department can be chosen for an event; a deactivated one
+   * still resolves an existing event's department name. */
+  active: boolean;
 }
 
 /** The person's name, or their email when no name is on file. */

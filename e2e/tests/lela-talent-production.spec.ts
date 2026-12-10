@@ -59,13 +59,29 @@ async function createEvent(
   api: APIRequestContext,
   name: string,
   window?: { startAt: string; endAt: string },
+  departmentId?: string,
 ): Promise<{ id: string; name: string }> {
   const response = await api.post(`${apiBaseUrl}/api/v1/events`, {
     headers: await csrfHeader(api),
-    data: { name, eventType: "CONCERT", ...(window ?? {}) },
+    data: {
+      name,
+      eventType: "CONCERT",
+      ...(window ?? {}),
+      ...(departmentId ? { departmentId } : {}),
+    },
   });
   expect(response.status()).toBe(201);
   return (await response.json()) as { id: string; name: string };
+}
+
+/** The department an e2e account belongs to. */
+async function ownDepartmentId(api: APIRequestContext): Promise<string> {
+  const response = await api.get(`${apiBaseUrl}/api/v1/auth/me/permissions`);
+  expect(response.status()).toBe(200);
+  const id = ((await response.json()) as { department: { id: string } | null })
+    .department?.id;
+  expect(id).toBeTruthy();
+  return id!;
 }
 
 async function openProfile(page: Page, name: string): Promise<void> {
@@ -84,7 +100,7 @@ async function openProfile(page: Page, name: string): Promise<void> {
 test.describe("Production Manager talent journeys", () => {
   test.use({ storageState: authStatePath("productionManager") });
 
-  test("sees masked contact details, assigns only own-department work, and cancels with a reason", async ({
+  test("sees contact details, assigns only own-department work, and cancels with a reason", async ({
     page,
   }, testInfo) => {
     test.setTimeout(150_000);
@@ -94,10 +110,12 @@ test.describe("Production Manager talent journeys", () => {
     const superAdmin = await apiAs("superAdmin");
     const production = await apiAs("productionManager");
     const talent = await createTalent(superAdmin, name, email);
+    // Only Super Admin and Admin create events; this one belongs to Production.
     const ownEvent = await createEvent(
-      production,
+      superAdmin,
       `PM Event ${id}`,
       EVENT_WINDOW,
+      await ownDepartmentId(production),
     );
     const otherEvent = await createEvent(
       superAdmin,
@@ -108,8 +126,8 @@ test.describe("Production Manager talent journeys", () => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openProfile(page, name);
 
-    // Contact details are masked for the Production Manager, and the profile is read-only.
-    await expect(page.getByText(email, { exact: true })).toHaveCount(0);
+    // Every role sees full talent profiles; the profile stays read-only.
+    await expect(page.getByText(email, { exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Edit profile", exact: true }),
     ).toHaveCount(0);
@@ -213,9 +231,10 @@ test.describe("Production Manager talent journeys", () => {
     );
     expect(schedule.status()).toBe(201);
     const event = await createEvent(
-      production,
+      superAdmin,
       `Conflict Event ${id}`,
       EVENT_WINDOW,
+      await ownDepartmentId(production),
     );
 
     await openProfile(page, name);
