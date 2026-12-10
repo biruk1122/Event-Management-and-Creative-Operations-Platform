@@ -82,13 +82,16 @@ export class RealtimeService {
     const workspace = await this.workspaces.findById(workspaceId);
     if (!workspace) return "not_found";
 
-    const key = permissionsForKind(workspace.kind).read;
-    const allowed = await this.permissions.hasGrant(
-      userId,
-      key,
-      "ORGANIZATION",
-    );
-    return allowed ? "ok" : "denied";
+    // Same rule as `WorkspacesService` reads: the kind's `read` key, plus its
+    // `readAlso` key where one is set (EVENT: everyone reads events, but only
+    // Super Admin and Admin read the connected workspace).
+    const { read, readAlso } = permissionsForKind(workspace.kind);
+    for (const key of readAlso ? [read, readAlso] : [read]) {
+      if (!(await this.permissions.hasGrant(userId, key, "ORGANIZATION"))) {
+        return "denied";
+      }
+    }
+    return "ok";
   }
 
   /**
