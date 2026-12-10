@@ -190,6 +190,92 @@ describe("MeetingsService", () => {
     );
   });
 
+  describe("every user may organize meetings (self scope)", () => {
+    const input = {
+      title: "Team catch-up",
+      type: MeetingType.ONLINE,
+      startAt: "2030-01-01T10:00:00.000Z",
+      endAt: "2030-01-01T11:00:00.000Z",
+      participantIds: [PARTICIPANT],
+    };
+
+    it("creates a meeting with only a self create grant, without needing a department", async () => {
+      grantOnly(["meeting.create", "SELF"]);
+      repository.findUserDepartmentId!.mockResolvedValue(null);
+      await service.create(ACTOR, input, "request-1");
+      expect(repository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizerId: ACTOR,
+          participantIds: [PARTICIPANT],
+        }),
+      );
+    });
+
+    it("lets a self organizer invite anyone active, whatever their role or department", async () => {
+      grantOnly(["meeting.create", "SELF"]);
+      await service.create(ACTOR, input, "request-1");
+      // Only "are these active users" is asked; no department filter applies.
+      expect(repository.activeUsersExist).toHaveBeenCalledWith([PARTICIPANT]);
+      expect(repository.activeUsersBelongToDepartment).not.toHaveBeenCalled();
+    });
+
+    it("still refuses to link a workspace the self organizer cannot reach", async () => {
+      grantOnly(["meeting.create", "SELF"]);
+      repository.workspaceAccessibleToUser!.mockResolvedValue(false);
+      await expectCode(
+        service.create(
+          ACTOR,
+          { ...input, workspaceId: "30000000-0000-4000-8000-000000000001" },
+          "request-1",
+        ),
+        "PERMISSION_DENIED",
+      );
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller with no create grant at all", async () => {
+      grantOnly(["meeting.read", "SELF"]);
+      await expectCode(
+        service.create(ACTOR, input, "request-1"),
+        "PERMISSION_DENIED",
+      );
+    });
+
+    it("lets the organizer edit, invite to and cancel their own meeting with a self update grant", async () => {
+      grantOnly(["meeting.update", "SELF"]);
+      repository.findUserDepartmentId!.mockResolvedValue(null);
+      await service.update(ACTOR, "meeting-1", { title: "New" }, "request-1");
+      expect(repository.update).toHaveBeenCalled();
+      await service.addParticipant(ACTOR, "meeting-1", PARTICIPANT, "r-2");
+      expect(repository.addParticipant).toHaveBeenCalled();
+      repository.transition!.mockResolvedValue(
+        makeMeeting({ status: MeetingStatus.CANCELLED }),
+      );
+      await expect(
+        service.transition(ACTOR, "meeting-1", "CANCELLED", "r-3"),
+      ).resolves.toMatchObject({ status: "CANCELLED" });
+    });
+
+    it("refuses a self update grant on a meeting someone else organizes", async () => {
+      grantOnly(["meeting.update", "SELF"]);
+      repository.findById!.mockResolvedValue(
+        makeMeeting({
+          organizer: { ...makeMeeting().organizer, id: PARTICIPANT },
+        }),
+      );
+      await expectCode(
+        service.update(ACTOR, "meeting-1", { title: "No" }, "request-1"),
+        "PERMISSION_DENIED",
+      );
+      await expectCode(
+        service.transition(ACTOR, "meeting-1", "CANCELLED", "r-2"),
+        "PERMISSION_DENIED",
+      );
+      expect(repository.update).not.toHaveBeenCalled();
+      expect(repository.transition).not.toHaveBeenCalled();
+    });
+  });
+
   it("allows only an invited user to acknowledge once", async () => {
     grantOnly(["meeting.respond", "SELF"]);
     await expect(

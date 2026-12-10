@@ -620,6 +620,10 @@ export const BASELINE_GRANTS: readonly GrantDefinition[] = [
   { permissionKey: "todo.update", scope: "SELF" },
   { permissionKey: "todo.delete", scope: "SELF" },
   { permissionKey: "meeting.respond", scope: "SELF" },
+  // Anyone may organize a meeting and invite any active person; `self` scope
+  // reaches only the meetings the user organizes (edit, cancel, complete).
+  { permissionKey: "meeting.create", scope: "SELF" },
+  { permissionKey: "meeting.update", scope: "SELF" },
   { permissionKey: "message.send", scope: "SELF" },
   { permissionKey: "conversation.create", scope: "SELF" },
   { permissionKey: "conversation.read", scope: "SELF" },

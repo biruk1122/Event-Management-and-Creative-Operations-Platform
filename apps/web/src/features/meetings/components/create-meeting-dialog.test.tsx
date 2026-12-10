@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { CreateMeetingForm } from "./create-meeting-form";
+
 import type { AssignableMeetingPerson } from "../api/meetings-gateway";
+
+import { CreateMeetingDialog } from "./create-meeting-dialog";
 
 const PEOPLE: AssignableMeetingPerson[] = [
   {
@@ -27,90 +29,114 @@ function setup(
 ) {
   const onCreate = vi.fn();
   const onCreated = vi.fn();
-  const onCancel = vi.fn();
+  const onOpenChange = vi.fn();
   render(
-    <CreateMeetingForm
+    <CreateMeetingDialog
+      open
+      onOpenChange={onOpenChange}
       onCreate={onCreate}
       onCreated={onCreated}
-      onCancel={onCancel}
       people={options.people ?? PEOPLE}
       peopleUnavailable={options.peopleUnavailable ?? false}
     />,
   );
+  return { onCreate, onCreated, onOpenChange };
+}
+
+/** Fills the fields a valid meeting needs. */
+function fillValid() {
   fireEvent.change(screen.getByLabelText("Meeting title"), {
     target: { value: "Weekly planning" },
   });
-  fireEvent.change(screen.getByLabelText("Start time"), {
-    target: { value: "2026-10-20T09:00" },
+  fireEvent.change(screen.getByLabelText("Date"), {
+    target: { value: "2026-10-20" },
   });
-  fireEvent.change(screen.getByLabelText("End time"), {
-    target: { value: "2026-10-20T10:00" },
+  fireEvent.change(screen.getByLabelText("Starts"), {
+    target: { value: "09:00" },
   });
   fireEvent.change(screen.getByLabelText("Location"), {
     target: { value: "Studio A" },
   });
-  return { onCreate, onCreated, onCancel };
 }
 
-async function selectMeetingType(
-  user: ReturnType<typeof userEvent.setup>,
-  name: "In person" | "Online" | "Hybrid",
-) {
-  await user.click(screen.getByRole("combobox", { name: "Meeting type" }));
-  await user.click(await screen.findByRole("option", { name }));
+/** The dialog overlay, which sits outside the card. */
+function overlay() {
+  const element = document.querySelector<HTMLElement>(
+    '[data-slot="dialog-overlay"]',
+  );
+  if (!element) throw new Error("dialog overlay not rendered");
+  return element;
 }
 
-describe("CreateMeetingForm", () => {
+function submit() {
+  fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
+}
+
+describe("CreateMeetingDialog", () => {
   it("has no Agenda field and keeps Description", () => {
     setup();
     expect(screen.getByLabelText("Description (optional)")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Agenda/)).not.toBeInTheDocument();
   });
 
-  it("creates an online meeting with no link field and no venue location", async () => {
+  it("computes the end time from the chosen duration", () => {
+    setup();
+    fillValid();
+    expect(screen.getByText("9:30 AM")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "1h" }));
+    expect(screen.getByText("10:00 AM")).toBeInTheDocument();
+  });
+
+  it("creates an online meeting with no location and the computed times", async () => {
     const user = userEvent.setup();
     const { onCreate, onCreated } = setup();
     onCreate.mockResolvedValue({ id: "new-meeting" });
-    await selectMeetingType(user, "Online");
+    fillValid();
+    await user.click(screen.getByRole("radio", { name: "Online" }));
     expect(
       screen.getByText(/self-hosted Jitsi video room/),
     ).toBeInTheDocument();
-    fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
+    submit();
     await waitFor(() =>
       expect(onCreated).toHaveBeenCalledWith({ id: "new-meeting" }),
     );
-    expect(onCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "ONLINE" }),
+    const input = onCreate.mock.calls[0]![0];
+    expect(input).toEqual(
+      expect.objectContaining({
+        title: "Weekly planning",
+        type: "ONLINE",
+        participantIds: [],
+      }),
     );
-    expect(onCreate.mock.calls[0]![0]).not.toHaveProperty("location");
-    expect(onCreate.mock.calls[0]![0]).not.toHaveProperty("agenda");
-    expect(onCreate.mock.calls[0]![0]).not.toHaveProperty("onlineLink");
-    expect(onCreate.mock.calls[0]![0]).not.toHaveProperty("generateMeetLink");
+    expect(input).not.toHaveProperty("location");
+    expect(input).not.toHaveProperty("agenda");
+    const start = new Date(input.startAt).getTime();
+    expect(new Date(input.endAt).getTime() - start).toBe(30 * 60_000);
   });
 
-  it("rejects invalid date ordering and whitespace-only titles", () => {
+  it("rejects a missing date and whitespace-only titles", () => {
     const { onCreate } = setup();
-    fireEvent.change(screen.getByLabelText("End time"), {
-      target: { value: "2026-10-20T08:00" },
-    });
-    fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("end time after");
-    fireEvent.change(screen.getByLabelText("End time"), {
-      target: { value: "2026-10-20T10:00" },
+    fillValid();
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "" } });
+    submit();
+    expect(screen.getByRole("alert")).toHaveTextContent("title and a date");
+    fireEvent.change(screen.getByLabelText("Date"), {
+      target: { value: "2026-10-20" },
     });
     fireEvent.change(screen.getByLabelText("Meeting title"), {
       target: { value: "   " },
     });
-    fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
+    submit();
     expect(onCreate).not.toHaveBeenCalled();
   });
 
   it("requires a location for physical and hybrid meetings", () => {
     const { onCreate } = setup();
+    fillValid();
     fireEvent.change(screen.getByLabelText("Location"), {
       target: { value: "" },
     });
-    fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
+    submit();
     expect(screen.getByRole("alert")).toHaveTextContent("location");
     expect(onCreate).not.toHaveBeenCalled();
   });
@@ -121,6 +147,7 @@ describe("CreateMeetingForm", () => {
     onCreate.mockRejectedValue(
       new Error("You do not have permission to create meetings."),
     );
+    fillValid();
     await user.click(screen.getByRole("button", { name: "Create meeting" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("permission");
     expect(screen.getByLabelText("Meeting title")).toHaveValue(
@@ -135,43 +162,94 @@ describe("CreateMeetingForm", () => {
     const user = userEvent.setup();
     const { onCreate } = setup();
     onCreate.mockReturnValue(new Promise(() => {}));
+    fillValid();
     await user.click(screen.getByRole("button", { name: "Create meeting" }));
     expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
-  it("allows cancellation without creating a meeting", async () => {
+  it("cancels without creating a meeting", async () => {
     const user = userEvent.setup();
-    const { onCreate, onCancel } = setup();
+    const { onCreate, onOpenChange } = setup();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onCreate).not.toHaveBeenCalled();
   });
 
-  it("searches, selects, and removes participants as chips", async () => {
+  it("closes from the header when nothing has been changed", async () => {
+    const user = userEvent.setup();
+    const { onOpenChange } = setup();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("refuses to close with unsaved changes and shakes the form", async () => {
+    const user = userEvent.setup();
+    const { onOpenChange } = setup();
+    fillValid();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        "You have unsaved changes. Create the meeting, or cancel to discard them.",
+      ),
+    ).toHaveAttribute("role", "status");
+    expect(screen.getByRole("form", { name: "Create meeting" })).toBeVisible();
+  });
+
+  it("refuses an outside click while the form is dirty and shakes the card", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const { onOpenChange } = setup();
+    fillValid();
+    await user.click(overlay());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("form", { name: "Create meeting" }).className,
+      ).toMatch(/shake/),
+    );
+  });
+
+  it("closes on an outside click when nothing has been changed", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const { onOpenChange } = setup();
+    await user.click(overlay());
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("refuses an Escape press while the form is dirty", () => {
+    const { onOpenChange } = setup();
+    fillValid();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("searches, adds, and removes participants", async () => {
     const user = userEvent.setup();
     const { onCreate } = setup();
     onCreate.mockResolvedValue({ id: "new-meeting" });
+    fillValid();
     const search = screen.getByLabelText("Participants (optional)");
     await user.type(search, "pat");
-    expect(screen.queryByText("Robin Two")).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: "Pat One" }));
+    expect(screen.queryByRole("button", { name: "Robin Two" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Pat One" }));
     expect(search).toHaveValue("");
     expect(screen.getByText("Pat One")).toBeInTheDocument();
-    // Selecting someone removes them from the candidate list.
-    await user.click(search);
+    // An added person leaves the suggestions.
     expect(
       screen.queryByRole("button", { name: "Pat One" }),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Remove Pat One" }));
-    expect(screen.queryByText("Pat One")).not.toBeInTheDocument();
+    // Removed people return to the suggestions, so only the chip is gone.
+    expect(
+      screen.queryByRole("button", { name: "Remove Pat One" }),
+    ).not.toBeInTheDocument();
 
-    // Removing the chip blurred the search field, closing the dropdown.
-    await user.click(search);
-    await user.click(await screen.findByRole("button", { name: "Robin Two" }));
-    fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
+    await user.click(screen.getByRole("button", { name: "Robin Two" }));
+    submit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
     expect(onCreate).toHaveBeenCalledWith(
       expect.objectContaining({ participantIds: ["person-2"] }),
@@ -181,7 +259,8 @@ describe("CreateMeetingForm", () => {
   it("creates with no participants when none are selected", async () => {
     const { onCreate } = setup();
     onCreate.mockResolvedValue({ id: "new-meeting" });
-    fireEvent.submit(screen.getByRole("form", { name: "Create meeting" }));
+    fillValid();
+    submit();
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
     expect(onCreate).toHaveBeenCalledWith(
       expect.objectContaining({ participantIds: [] }),

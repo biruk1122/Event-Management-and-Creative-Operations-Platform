@@ -165,7 +165,7 @@ describe("MeetingsManager", () => {
     const user = userEvent.setup();
     setup();
     const trigger = await screen.findByRole("button", {
-      name: "View participants",
+      name: "View all 1",
     });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Biruk")).not.toBeVisible();
@@ -438,7 +438,7 @@ describe("MeetingsManager", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does not offer creation without a department or organization create grant", async () => {
+  it("offers creation to anyone with a self create grant", async () => {
     setup({
       ...access,
       grants: [
@@ -448,8 +448,32 @@ describe("MeetingsManager", () => {
     });
     await screen.findByRole("heading", { name: "Venue review" });
     expect(
+      screen.getByRole("button", { name: "Create meeting" }),
+    ).toBeVisible();
+  });
+
+  it("does not offer creation without any create grant", async () => {
+    setup();
+    await screen.findByRole("heading", { name: "Venue review" });
+    expect(
       screen.queryByRole("button", { name: "Create meeting" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("lets the organizer edit and remove their meeting with a self update grant", async () => {
+    setup({
+      userId: meeting.organizer.id,
+      grants: [
+        { permissionKey: "meeting.read", scope: "SELF" },
+        { permissionKey: "meeting.update", scope: "SELF" },
+      ],
+    });
+    expect(
+      await screen.findByRole("button", { name: "Edit meeting" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Remove meeting" }),
+    ).toBeVisible();
   });
 
   it("offers every active person in the participant picker to a meeting creator without user.read", async () => {
@@ -523,14 +547,14 @@ describe("MeetingsManager", () => {
     await screen.findByRole("heading", { name: "No meetings to show" });
     await user.click(screen.getByRole("button", { name: "Create meeting" }));
     await user.type(screen.getByLabelText("Meeting title"), "Planning session");
-    fireEvent.change(screen.getByLabelText("Start time"), {
-      target: { value: "2026-10-20T09:00" },
+    fireEvent.change(screen.getByLabelText("Date"), {
+      target: { value: "2026-10-20" },
     });
-    fireEvent.change(screen.getByLabelText("End time"), {
-      target: { value: "2026-10-20T10:00" },
+    fireEvent.change(screen.getByLabelText("Starts"), {
+      target: { value: "09:00" },
     });
-    await user.click(screen.getByRole("combobox", { name: "Meeting type" }));
-    await user.click(await screen.findByRole("option", { name: "Online" }));
+    fireEvent.click(screen.getByRole("radio", { name: "1h" }));
+    await user.click(screen.getByRole("radio", { name: "Online" }));
     await user.click(screen.getByRole("button", { name: "Create meeting" }));
     expect(
       await screen.findByRole("heading", { name: "Planning session" }),
@@ -597,6 +621,16 @@ describe("MeetingsManager", () => {
     });
     await screen.findByRole("heading", { name: "Venue review" });
     await user.click(screen.getByRole("button", { name: "Join meeting" }));
+    // The pre-join lobby comes first; nothing connects until "Join now".
+    const lobby = within(
+      await screen.findByRole("dialog", { name: "Venue review" }),
+    );
+    expect(lobby.getByText("Ready to join?")).toBeVisible();
+    expect(JitsiMeetExternalAPI).not.toHaveBeenCalled();
+    const joinNow = lobby.getByRole("button", { name: "Join now" });
+    await waitFor(() => expect(joinNow).toBeEnabled());
+    expect(lobby.getByText("lela-meeting-1")).toBeVisible();
+    await user.click(joinNow);
     await waitFor(() => expect(JitsiMeetExternalAPI).toHaveBeenCalledTimes(1));
     expect(JitsiMeetExternalAPI).toHaveBeenCalledWith(
       "meet.example.test",

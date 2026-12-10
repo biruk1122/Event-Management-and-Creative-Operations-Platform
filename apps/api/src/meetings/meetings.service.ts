@@ -86,6 +86,8 @@ export class MeetingsService {
   ): Promise<void> {
     if (meeting.organizer.id !== userId) throw permissionDenied();
     if (await this.hasGrant(userId, "meeting.update", "ORGANIZATION")) return;
+    // `self` reaches exactly the meetings the user organizes - checked above.
+    if (await this.hasGrant(userId, "meeting.update", "SELF")) return;
     if (await this.hasGrant(userId, "meeting.update", "DEPARTMENT")) {
       if (await this.repository.findUserDepartmentId(userId)) return;
     }
@@ -144,9 +146,14 @@ export class MeetingsService {
       "meeting.create",
       "DEPARTMENT",
     );
-    if (!organization && !department) throw permissionDenied();
+    // Every user may organize their own meetings (a baseline `self` grant)
+    // and invite any active person; only the department path needs the
+    // organizer to belong to a department.
+    const self = await this.hasGrant(userId, "meeting.create", "SELF");
+    if (!organization && !department && !self) throw permissionDenied();
     if (
       !organization &&
+      !self &&
       !(await this.repository.findUserDepartmentId(userId))
     ) {
       throw permissionDenied();
