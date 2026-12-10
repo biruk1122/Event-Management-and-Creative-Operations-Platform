@@ -2,9 +2,11 @@ import type { CurrentAccess } from "@/features/auth/api/access-queries";
 
 /**
  * Event authorization mirrors `EventsService`: every route names the exact
- * `event.*` key, and the backend resolves scope server-side - organization
- * scope sees every event, department scope (the Event & Office Manager, or
- * any department manager) sees only their own department's events (EOM-01).
+ * `event.*` key, and the backend resolves scope server-side. Every role reads
+ * every event (a baseline organization-wide `event.read`); only Super Admin
+ * and Admin hold the create and change keys, so everyone else gets a
+ * read-only surface. A Department Manager still reads their own department's
+ * event budgets at department scope.
  * This check only needs to know the caller holds the key at *some* scope the
  * backend accepts; which events that scope actually returns is resolved by
  * the API, never guessed here.
@@ -33,6 +35,9 @@ export interface EventAbilities {
   canReadBudget: boolean;
   canUpdateBudget: boolean;
   canDelete: boolean;
+  /** Choosing an event's department is organization-wide only (Super Admin
+   * and Admin), matching `EventsService`. */
+  canChooseDepartment: boolean;
   /** EOM-01 cross-department coordination: "you can already read this event"
    * plus "you hold campaign.read/project.read at any scope" - narrower than,
    * and independent from, the Campaigns/Projects pages' own org-only gate. */
@@ -55,6 +60,11 @@ export function eventAbilities(access: CurrentAccess): EventAbilities {
     canReadBudget: can("event.budget.read"),
     canUpdateBudget: can("event.budget.update"),
     canDelete: can("event.delete"),
+    canChooseDepartment: access.grants.some(
+      (grant) =>
+        grant.permissionKey === "event.update" &&
+        grant.scope === "ORGANIZATION",
+    ),
     canSeeLinkedCampaigns: holdsAnyScope("campaign.read"),
     canSeeLinkedProductions: holdsAnyScope("project.read"),
   };

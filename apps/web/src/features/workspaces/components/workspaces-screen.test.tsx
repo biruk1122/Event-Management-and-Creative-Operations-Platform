@@ -12,7 +12,10 @@ vi.mock("@/lib/api/browser", () => ({
 
 const fullAccess: CurrentAccess = {
   userId: "account-1",
-  grants: [{ permissionKey: "event.read", scope: "ORGANIZATION" }],
+  grants: [
+    { permissionKey: "event.read", scope: "ORGANIZATION" },
+    { permissionKey: "event.assign_manager", scope: "ORGANIZATION" },
+  ],
 } as CurrentAccess;
 
 let currentAccess: CurrentAccess | null;

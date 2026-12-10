@@ -34,6 +34,7 @@ import {
   EVENT_TYPE_LABELS,
   EVENT_TYPES,
   personName,
+  type AssignableDepartment,
   type AssignableTeam,
   type AssignableUser,
   type Event,
@@ -41,6 +42,7 @@ import {
 } from "../lib/events-types";
 
 const NO_MANAGER = "NONE";
+const NO_DEPARTMENT = "NONE";
 
 const STATUS_OPTIONS: { value: CreatableEventStatus; label: string }[] = [
   { value: "PLANNING", label: "Planning" },
@@ -50,6 +52,8 @@ const STATUS_OPTIONS: { value: CreatableEventStatus; label: string }[] = [
 const FORM_ERRORS: Record<string, string> = {
   manager_not_found: "That user no longer exists. Pick another.",
   team_not_found: "One of the selected teams no longer exists. Pick again.",
+  department_not_found:
+    "That department no longer exists or is inactive. Pick another.",
   permission_denied: "You do not have permission to create an event.",
   unexpected: "We could not create the event. Try again.",
 };
@@ -67,6 +71,7 @@ const EMPTY: CreateEventValues = {
   status: "PLANNING",
   teamIds: [],
   budgetAmount: "",
+  departmentId: null,
 };
 
 /** The date and time inputs; combined into the `YYYY-MM-DDTHH:mm` values. */
@@ -98,6 +103,10 @@ interface CreateEventDialogProps {
   canAssignTeams: boolean;
   /** The budget is sensitive: it is sent only with `event.budget.update`. */
   canUpdateBudget: boolean;
+  /** Departments to choose from; only an organization-wide creator (Super
+   * Admin, Admin) may choose one. */
+  departments?: readonly AssignableDepartment[];
+  canChooseDepartment?: boolean;
   onCreate: CreateEvent;
   onCreated: (event: Event) => void;
 }
@@ -129,6 +138,8 @@ export function CreateEventDialog({
   teams,
   canAssignTeams,
   canUpdateBudget,
+  departments = [],
+  canChooseDepartment = false,
   onCreate,
   onCreated,
 }: CreateEventDialogProps) {
@@ -146,6 +157,7 @@ export function CreateEventDialog({
     status: useId(),
     budget: useId(),
     reminder: useId(),
+    department: useId(),
     formId: useId(),
   };
 
@@ -241,6 +253,7 @@ export function CreateEventDialog({
       endAt,
       teamIds: canAssignTeams ? values.teamIds : [],
       budgetAmount: canUpdateBudget ? values.budgetAmount : "",
+      departmentId: canChooseDepartment ? (values.departmentId ?? null) : null,
     };
 
     setSubmitting(true);
@@ -600,6 +613,52 @@ export function CreateEventDialog({
                     </p>
                   ) : null}
                 </div>
+
+                {canChooseDepartment ? (
+                  <div className="space-y-2">
+                    <Label htmlFor={ids.department}>Department</Label>
+                    <Select
+                      value={values.departmentId ?? NO_DEPARTMENT}
+                      disabled={submitting}
+                      onValueChange={(value) =>
+                        set(
+                          "departmentId",
+                          value === NO_DEPARTMENT ? null : value,
+                        )
+                      }
+                    >
+                      <SelectTrigger
+                        id={ids.department}
+                        className={inputClass}
+                        aria-invalid={
+                          fieldErrors.departmentId ? true : undefined
+                        }
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NO_DEPARTMENT}>
+                          No department
+                        </SelectItem>
+                        {departments
+                          .filter((department) => department.active)
+                          .map((department) => (
+                            <SelectItem
+                              key={department.id}
+                              value={department.id}
+                            >
+                              {department.name}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    {fieldErrors.departmentId ? (
+                      <p className="text-destructive text-sm">
+                        {fieldErrors.departmentId}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </section>
           </form>

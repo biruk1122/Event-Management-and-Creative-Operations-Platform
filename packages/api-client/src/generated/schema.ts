@@ -6155,6 +6155,11 @@ export interface components {
        * @example ETB
        */
       budgetCurrency?: string;
+      /**
+       * Format: uuid
+       * @description The event's department (an active department). Expenses and Production talent assignment use it.
+       */
+      departmentId?: string;
       /** @example Opening night gala for partners and press. */
       description?: string;
       /**
@@ -10703,6 +10708,11 @@ export interface components {
       status: "ACTIVE" | "ON_LEAVE" | "INACTIVE";
     };
     UpdateEventDto: {
+      /**
+       * Format: uuid
+       * @description The event's department (an active department), or null to clear it. Only an organization-scoped `event.update` holder may set it.
+       */
+      departmentId?: string | null;
       description?: string | null;
       /** Format: date-time */
       endAt?: string | null;

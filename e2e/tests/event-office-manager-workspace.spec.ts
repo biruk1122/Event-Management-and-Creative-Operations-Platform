@@ -109,7 +109,7 @@ async function createDepartmentManager(
 }
 
 test.describe("Event & Office Manager workspace — end to end", () => {
-  test("a Department Manager runs an event through its budget, expense approval, and meeting workflow, isolated from other departments", async ({
+  test("a Super Admin creates a department's event and its Department Manager runs the expense approval and meeting workflow, while other departments only view the event", async ({
     browser,
   }) => {
     // A long multi-actor, multi-screen journey (event, expense approval
@@ -189,22 +189,45 @@ test.describe("Event & Office Manager workspace — end to end", () => {
       "home manager csrf_token cookie should be present",
     ).toBeTruthy();
 
-    // Create an event. EOM-01: departmentId is resolved server-side from the
-    // acting manager's own department, never from client input.
+    // The Department Manager views events but cannot create one: only Super
+    // Admin and Admin create and change events.
     await homePage.goto("/events");
     await expect(
       homePage.getByRole("heading", { level: 1, name: "Events" }),
     ).toBeVisible();
-    await homePage.getByRole("button", { name: "Create event" }).click();
-    const createEventDialog = homePage.getByRole("dialog");
+    await expect(
+      homePage.getByRole("button", { name: "Create event" }),
+    ).toHaveCount(0);
+
+    // Super Admin creates the event and assigns it to the home department,
+    // which is what expenses and the department's budget view work from.
+    const creatorContext = await browser.newContext({
+      storageState: authStatePath("superAdmin"),
+    });
+    const creatorPage = await creatorContext.newPage();
+    await creatorPage.goto("/events");
+    await creatorPage.getByRole("button", { name: "Create event" }).click();
+    const createEventDialog = creatorPage.getByRole("dialog");
     await createEventDialog
       .getByRole("textbox", { name: "Event name" })
       .fill(eventName);
     await createEventDialog.getByLabel("Start date").fill("2030-06-01");
     await createEventDialog.getByLabel("End date").fill("2030-06-01");
     await createEventDialog
+      .getByRole("combobox", { name: "Department" })
+      .click();
+    await creatorPage
+      .getByRole("option", { name: homeDepartmentName, exact: true })
+      .click();
+    await createEventDialog
       .getByRole("button", { name: "Create event" })
       .click();
+    await expect(
+      creatorPage.getByRole("link", { name: eventName }).first(),
+    ).toBeVisible();
+    await creatorContext.close();
+
+    await homePage.reload();
     await expect(
       homePage.getByRole("link", { name: eventName }).first(),
     ).toBeVisible();
@@ -403,8 +426,8 @@ test.describe("Event & Office Manager workspace — end to end", () => {
       },
     ]);
 
-    // --- Department isolation: a different department's manager cannot see
-    // this department's event or expense, directly or through the UI ---
+    // --- A different department's manager can view the event but not change
+    // it, and still cannot see this department's expense ---
     const otherPage = await browser.newPage();
     await signInThroughUi(otherPage, {
       key: "eom-other-manager",
@@ -415,29 +438,42 @@ test.describe("Event & Office Manager workspace — end to end", () => {
       lastName: "Other Manager",
     });
 
-    // A department-scoped (not organization-scoped) caller gets 403, not 404,
-    // for a record outside their department - `loadAuthorized`/`load` cannot
-    // distinguish "does not exist" from "exists but is not visible to you"
-    // once the visibility-filtered query returns nothing, and a
-    // department-scoped grant always resolves to the stricter, never-leak
-    // answer (see events.service.ts/expenses.service.ts `loadAuthorized`).
+    // Every role reads every event, read-only.
     await otherPage.goto("/events");
-    await expect(otherPage.getByRole("link", { name: eventName })).toHaveCount(
-      0,
-    );
-    // Opening the event's workspace directly reveals nothing about it.
+    await expect(
+      otherPage.getByRole("link", { name: eventName }).first(),
+    ).toBeVisible();
     await otherPage.goto(`/events/${eventId}`);
     await expect(
-      otherPage.getByText(
-        "This event does not exist, or you do not have access to it.",
-      ),
+      otherPage.getByRole("heading", { name: eventName }).first(),
     ).toBeVisible();
-    await expect(otherPage.getByText(eventName)).toHaveCount(0);
+    await expect(
+      otherPage.getByRole("link", { name: "Edit event" }),
+    ).toHaveCount(0);
     const otherEventRead = await otherPage.request.get(
       `${apiBaseUrl}/api/v1/events/${eventId}`,
     );
-    expect(otherEventRead.status()).toBe(403);
+    expect(otherEventRead.status()).toBe(200);
+    const otherCsrfForEvent = (await otherPage.context().cookies()).find(
+      (cookie) => cookie.name === "csrf_token",
+    )?.value as string;
+    const deniedEdit = await otherPage.request.patch(
+      `${apiBaseUrl}/api/v1/events/${eventId}`,
+      {
+        headers: { "x-csrf-token": otherCsrfForEvent },
+        data: { name: "Hijacked" },
+      },
+    );
+    expect(deniedEdit.status()).toBe(403);
+    const unchangedEvent = await queryInSchema<{ name: string }>(
+      runDatabaseUrl(),
+      `SELECT name FROM events WHERE id = $1`,
+      [eventId],
+    );
+    expect(unchangedEvent).toEqual([{ name: eventName }]);
 
+    // A department-scoped expense reader gets 403, not 404, for an expense
+    // outside their department (see expenses.service.ts `loadAuthorized`).
     await otherPage.goto("/expenses");
     await expect(
       otherPage.getByRole("button", { name: "Stage lighting rental" }),

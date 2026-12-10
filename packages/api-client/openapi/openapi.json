@@ -2049,6 +2049,11 @@
             "example": "ETB",
             "type": "string"
           },
+          "departmentId": {
+            "description": "The event's department (an active department). Expenses and Production talent assignment use it.",
+            "format": "uuid",
+            "type": "string"
+          },
           "description": {
             "example": "Opening night gala for partners and press.",
             "maxLength": 2000,
@@ -13486,6 +13491,12 @@
       },
       "UpdateEventDto": {
         "properties": {
+          "departmentId": {
+            "description": "The event's department (an active department), or null to clear it. Only an organization-scoped `event.update` holder may set it.",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
           "description": {
             "maxLength": 2000,
             "minLength": 1,

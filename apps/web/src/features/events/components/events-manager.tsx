@@ -21,6 +21,7 @@ import {
 import {
   EventsRequestError,
   getEventSummary,
+  listAssignableDepartments,
   listAssignableTeams,
   listAssignableUsers,
   listEvents,
@@ -153,6 +154,14 @@ export function EventsManager({ access }: { access: CurrentAccess }) {
     enabled: abilities.canCreate && abilities.canAssignTeams,
   });
 
+  const departmentsQuery = useQuery({
+    queryKey: keys.departments,
+    queryFn: ({ signal }) => listAssignableDepartments(signal),
+    retry: false,
+    staleTime: 60_000,
+    enabled: abilities.canCreate && abilities.canChooseDepartment,
+  });
+
   const mutations = useEventsMutations(access);
 
   // A 401/403 on the list means the caller's authority changed under them;
@@ -261,6 +270,8 @@ export function EventsManager({ access }: { access: CurrentAccess }) {
           teams={teams}
           canAssignTeams={abilities.canAssignTeams}
           canUpdateBudget={abilities.canUpdateBudget}
+          departments={departmentsQuery.data ?? []}
+          canChooseDepartment={abilities.canChooseDepartment}
           onCreate={mutations.create.mutateAsync}
           onCreated={() => {
             setSearch("");

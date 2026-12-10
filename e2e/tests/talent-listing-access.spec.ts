@@ -83,9 +83,7 @@ test.describe("Talent listing for an organization-wide reader", () => {
 test.describe("Talent listing for a Production Manager", () => {
   test.use({ storageState: authStatePath("productionManager") });
 
-  test("reads the directory without create actions, and cannot open the create dialog", async ({
-    page,
-  }) => {
+  test("reads the full directory without create actions", async ({ page }) => {
     await page.goto("/talent");
     await expect(
       page.getByText("Talent profiles", { exact: true }),
@@ -93,20 +91,26 @@ test.describe("Talent listing for a Production Manager", () => {
     await expect(
       page.getByRole("button", { name: "Add talent", exact: true }),
     ).toHaveCount(0);
+    // Every role reads full talent profiles, contact details included.
     await expect(
       page.getByText("Contact details are masked", { exact: false }),
-    ).toBeVisible();
+    ).toHaveCount(0);
   });
 });
 
-test.describe("Talent listing for a member without talent access", () => {
+test.describe("Talent listing for a Department Member", () => {
   test.use({ storageState: authStatePath("member") });
 
-  test("is refused the talent area", async ({ page }) => {
+  test("reads the directory but cannot add talent", async ({ page }) => {
     await page.goto("/talent");
-    // The route announcer is also an alert, so match the message text itself.
+    await expect(
+      page.getByText("Talent profiles", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByText("You do not have access to this area.", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Add talent", exact: true }),
+    ).toHaveCount(0);
   });
 });

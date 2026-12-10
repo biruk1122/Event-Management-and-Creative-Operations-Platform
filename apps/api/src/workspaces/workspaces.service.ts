@@ -1,6 +1,9 @@
 import { Injectable } from "@nestjs/common";
 
-import type { PermissionScope } from "../generated/prisma/client.js";
+import type {
+  PermissionScope,
+  WorkspaceKind,
+} from "../generated/prisma/client.js";
 import { permissionDenied } from "../common/security/security.errors.js";
 import { PermissionsService } from "../common/security/permissions.service.js";
 import type {
@@ -67,7 +70,7 @@ export class WorkspacesService {
     actingUserId: string,
     query: ListWorkspacesQueryDto,
   ): Promise<PaginatedWorkspacesResponse> {
-    await this.requireGrant(actingUserId, permissionsForKind(query.kind).read);
+    await this.requireRead(actingUserId, query.kind);
 
     const { items, total } = await this.repository.list({
       kind: query.kind,
@@ -86,11 +89,18 @@ export class WorkspacesService {
 
   async get(actingUserId: string, id: string): Promise<WorkspaceResponse> {
     const workspace = await this.loadOrThrow(id);
-    await this.requireGrant(
-      actingUserId,
-      permissionsForKind(workspace.kind).read,
-    );
+    await this.requireRead(actingUserId, workspace.kind);
     return toWorkspaceResponse(workspace);
+  }
+
+  /** The kind's read key, plus its second read key when it has one. */
+  private async requireRead(
+    actingUserId: string,
+    kind: WorkspaceKind,
+  ): Promise<void> {
+    const keys = permissionsForKind(kind);
+    await this.requireGrant(actingUserId, keys.read);
+    if (keys.readAlso) await this.requireGrant(actingUserId, keys.readAlso);
   }
 
   async create(

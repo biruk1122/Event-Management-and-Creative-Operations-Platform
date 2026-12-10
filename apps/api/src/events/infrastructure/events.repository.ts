@@ -187,6 +187,8 @@ export interface UpdateEventFields {
   reminderAt?: Date | null;
   location?: string | null;
   organizerName?: string | null;
+  /** The event's department; `null` clears it. */
+  departmentId?: string | null;
 }
 
 const PRISMA_ERROR = {
@@ -334,6 +336,12 @@ function updateData(fields: UpdateEventFields): Prisma.EventUpdateInput {
   if (fields.organizerName !== undefined) {
     data.organizerName = fields.organizerName;
   }
+  if (fields.departmentId !== undefined) {
+    data.department =
+      fields.departmentId === null
+        ? { disconnect: true }
+        : { connect: { id: fields.departmentId } };
+  }
   return data;
 }
 
@@ -363,6 +371,16 @@ export class EventsRepository {
       outcome: AuditOutcome.SUCCEEDED,
       workspaceContext: workspaceId,
     });
+  }
+
+  /** Whether a department exists and is active, for setting an event's department. */
+  async activeDepartmentExists(id: string): Promise<boolean> {
+    if (!isUuid(id)) return false;
+    const department = await this.db.department.findUnique({
+      where: { id },
+      select: { deactivatedAt: true },
+    });
+    return department !== null && department.deactivatedAt === null;
   }
 
   async findUserDepartmentId(userId: string): Promise<string | null> {

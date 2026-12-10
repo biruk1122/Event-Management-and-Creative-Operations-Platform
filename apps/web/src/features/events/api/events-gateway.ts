@@ -103,6 +103,7 @@ function createBody(values: CreateEventValues) {
       ? { organizerName: values.organizerName.trim() }
       : {}),
     ...(values.managerId ? { managerId: values.managerId } : {}),
+    ...(values.departmentId ? { departmentId: values.departmentId } : {}),
   };
 }
 
@@ -120,6 +121,9 @@ function updateBody(values: EditEventValues) {
     reminderAt: toIsoUtc(values.reminderAt),
     location: trimmedLocation === "" ? null : trimmedLocation,
     organizerName: trimmedOrganizer === "" ? null : trimmedOrganizer,
+    ...(values.departmentId !== undefined
+      ? { departmentId: values.departmentId }
+      : {}),
   };
 }
 
@@ -132,6 +136,8 @@ function saveFailure(error: unknown, status: number): SaveEventOutcome {
       return { status: "reminder_invalid" };
     if (error.code === "EVENT_TEAM_NOT_FOUND")
       return { status: "team_not_found" };
+    if (error.code === "DEPARTMENT_NOT_FOUND")
+      return { status: "department_not_found" };
     if (error.code === "VALIDATION_ERROR") {
       const fields = fieldErrorsOf(error);
       const fieldErrors: Partial<Record<keyof CreateEventValues, string>> = {};
@@ -148,6 +154,7 @@ function saveFailure(error: unknown, status: number): SaveEventOutcome {
         "status",
         "teamIds",
         "budgetAmount",
+        "departmentId",
       ] as const) {
         if (fields[key]) fieldErrors[key] = fields[key];
       }
@@ -163,6 +170,8 @@ function saveFailure(error: unknown, status: number): SaveEventOutcome {
 function updateFailure(error: unknown, status: number): UpdateEventOutcome {
   if (isProblemDetails(error)) {
     if (error.code === "EVENT_NOT_FOUND") return { status: "not_found" };
+    if (error.code === "DEPARTMENT_NOT_FOUND")
+      return { status: "department_not_found" };
     if (error.code === "EVENT_SCHEDULE_INVALID")
       return { status: "schedule_invalid" };
     if (error.code === "EVENT_REMINDER_INVALID")
@@ -179,6 +188,7 @@ function updateFailure(error: unknown, status: number): UpdateEventOutcome {
         "reminderAt",
         "location",
         "organizerName",
+        "departmentId",
       ] as const) {
         if (fields[key]) fieldErrors[key] = fields[key];
       }
@@ -590,6 +600,7 @@ export async function listAssignableDepartments(
   return (data?.items ?? []).map((department) => ({
     id: department.id,
     name: department.name,
+    active: department.deactivatedAt === null,
   }));
 }
 

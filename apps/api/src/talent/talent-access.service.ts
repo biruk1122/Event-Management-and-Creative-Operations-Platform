@@ -10,14 +10,15 @@ import type { AssignmentKind } from "./talent-assignment.domain.js";
  * for talent keys (a Production Manager does not hold them organization-wide),
  * and call this service instead. Every decision is made on the server.
  *
- * - Super Admin and Admin hold the organization-wide `talent.*` grants and
- *   therefore have full talent access, including contact details.
+ * - Everyone in an active supported department holds the baseline
+ *   organization-wide `talent.read`, so they view every talent profile,
+ *   including contact details.
+ * - Super Admin and Admin also hold the `talent.*` management grants.
  * - A Production Manager (Department Manager of the Production department) can
- *   view talent with contact details hidden, and can manage assignments only
- *   for events and productions in their own department, and only while they hold
- *   the existing work grant (`event.update` or `project.assign`). Promotional
+ *   manage assignments only for events and productions in their own
+ *   department (productions also need `project.assign`). Promotional
  *   activities are never open to them.
- * - Everyone else has no talent access.
+ * - The masked mode remains for a Production Manager without `talent.read`.
  */
 @Injectable()
 export class TalentAccessService {
@@ -47,8 +48,10 @@ export class TalentAccessService {
     const context = await this.permissions.getAccessContext(userId);
     if (!isProductionManager(context) || !departmentId) return false;
     if (departmentId !== context.department?.id) return false;
+    // Department Managers only view events, so an own-department event the
+    // Production Manager can see is enough; no event edit grant is involved.
     if (kind === "EVENT") {
-      return this.permissions.hasGrant(userId, "event.update", "DEPARTMENT");
+      return this.permissions.hasGrant(userId, "event.read", "ORGANIZATION");
     }
     if (kind === "PRODUCTION") {
       return this.permissions.hasGrant(userId, "project.assign", "DEPARTMENT");

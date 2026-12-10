@@ -18,22 +18,23 @@ export default async function TalentPage() {
   });
   if (response.status === 401) redirect("/login?next=%2Ftalent");
   if (!data) throw new Error("We could not check your permissions. Try again.");
-  // Organization `talent.read`, or the Production Manager who sees the
-  // directory with contact details masked. The client screen re-checks it.
+  // Every role reads the directory (organization `talent.read`); only Super
+  // Admin and Admin manage it. The client screen re-checks it.
   const allowed = canReadTalent(data);
-  const manages = talentAbilities(data).canCreate;
+  const abilities = talentAbilities(data);
+  const description = abilities.canCreate
+    ? "Manage your talent profiles, track assignments, and keep all talent information in one place."
+    : abilities.canAssign
+      ? "Review talent profiles and assign talent to your department's events and productions."
+      : abilities.contactMasked
+        ? "Review talent profiles. Contact details are masked."
+        : "Review talent profiles and their assignments.";
 
   return (
     <main className="@container mx-auto max-w-7xl space-y-6 px-5 py-8 sm:px-8">
       {allowed ? (
         <>
-          <TalentPageHero
-            description={
-              manages
-                ? "Manage your talent profiles, track assignments, and keep all talent information in one place."
-                : "Review talent profiles and assign talent to your department's events and productions. Contact details are masked."
-            }
-          />
+          <TalentPageHero description={description} />
           <TalentScreen />
         </>
       ) : (

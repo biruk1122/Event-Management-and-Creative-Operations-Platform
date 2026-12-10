@@ -512,30 +512,29 @@ test.describe("Event management — end to end", () => {
     });
   });
 
-  test.describe("denied journey", () => {
-    // Department Managers can now read their department's events (EOM-01).
-    // Exercise full denial with a Department Member that has no event grants.
+  test.describe("view-only journey", () => {
+    // Every role views events; a Department Member never creates or changes one.
     test.use({ storageState: authStatePath("restrictedMember") });
 
-    test("a member without event grants cannot see, open, or drive event management", async ({
+    test("a member can see and open events but cannot drive event management", async ({
       page,
     }) => {
       await page.goto("/");
-      await expect(page.getByRole("link", { name: "Events" })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Events" })).toBeVisible();
 
       await page.goto("/events");
       await expect(
-        page.getByText("You do not have access to this area."),
+        page.getByRole("combobox", { name: "Filter by status" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("combobox", { name: "Filter by status" }),
+        page.getByText("You do not have access to this area."),
       ).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "Create event" }),
       ).toHaveCount(0);
 
       const list = await page.request.get(`${apiBaseUrl}/api/v1/events`);
-      expect(list.status()).toBe(403);
+      expect(list.status()).toBe(200);
 
       // Highest-risk path: a direct, correctly-formed privileged mutation is
       // refused with a stable code and writes nothing.

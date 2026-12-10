@@ -4,6 +4,7 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -99,4 +100,16 @@ export class UpdateEventDto {
   @MaxLength(200)
   @Matches(NOT_BLANK, { message: "organizerName must not be blank" })
   organizerName?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: "uuid",
+    nullable: true,
+    description:
+      "The event's department (an active department), or null to clear it. Only an organization-scoped `event.update` holder may set it.",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  departmentId?: string | null;
 }

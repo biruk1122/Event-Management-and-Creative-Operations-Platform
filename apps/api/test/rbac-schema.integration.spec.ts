@@ -311,10 +311,27 @@ describe("seeding the permission catalog and role matrix", () => {
           grant.scope === "ORGANIZATION",
       ),
     ).toBe(true);
+    // Every role reads events and talent organization-wide; management of
+    // either stays with Super Admin and Admin.
+    for (const permissionKey of ["event.read", "talent.read"]) {
+      expect(
+        baseline.some(
+          (grant) =>
+            grant.permissionKey === permissionKey &&
+            grant.scope === "ORGANIZATION",
+        ),
+      ).toBe(true);
+    }
+    const organizationWideReads = new Set([
+      "directory.read",
+      "event.read",
+      "talent.read",
+    ]);
     expect(
       baseline.every(
         (grant) =>
-          grant.permissionKey === "directory.read" || grant.scope === "SELF",
+          organizationWideReads.has(grant.permissionKey) ||
+          grant.scope === "SELF",
       ),
     ).toBe(true);
   });

@@ -36,10 +36,12 @@ function makeWorkspace(
 function access(...permissions: string[]): CurrentAccess {
   return {
     userId: "operator-1",
-    grants: ["event.read", ...permissions].map((permissionKey) => ({
-      permissionKey,
-      scope: "ORGANIZATION",
-    })),
+    grants: ["event.read", "event.assign_manager", ...permissions].map(
+      (permissionKey) => ({
+        permissionKey,
+        scope: "ORGANIZATION",
+      }),
+    ),
   } as CurrentAccess;
 }
 
@@ -209,6 +211,7 @@ describe("WorkspacesManager API integration", () => {
       userId: "operator-1",
       grants: [
         { permissionKey: "event.read", scope: "ORGANIZATION" },
+        { permissionKey: "event.assign_manager", scope: "ORGANIZATION" },
         { permissionKey: "project.read", scope: "ORGANIZATION" },
       ],
     } as CurrentAccess;

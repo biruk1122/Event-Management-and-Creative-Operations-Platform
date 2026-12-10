@@ -83,15 +83,22 @@ describe("WorkspacesService", () => {
   describe("authorization is by the owning module's key, chosen by kind", () => {
     it("uses event.* keys for an EVENT workspace", async () => {
       repository.findById.mockResolvedValue(makeWorkspace({ kind: "EVENT" }));
+      // Every user reads events, so the event read alone does not open the
+      // connected workspace; it also takes the event manager key.
       grantOnly(["event.read", "ORGANIZATION"]);
-
-      await expect(service.get(ACTOR, "ws-1")).resolves.toMatchObject({
-        kind: "EVENT",
-      });
+      await expectCode(service.get(ACTOR, "ws-1"), "PERMISSION_DENIED");
       await expectCode(
         service.setManager(ACTOR, "ws-1", null),
         "PERMISSION_DENIED",
       );
+
+      grantOnly(
+        ["event.read", "ORGANIZATION"],
+        ["event.assign_manager", "ORGANIZATION"],
+      );
+      await expect(service.get(ACTOR, "ws-1")).resolves.toMatchObject({
+        kind: "EVENT",
+      });
 
       grantOnly(["event.assign_manager", "ORGANIZATION"]);
       repository.setManager.mockResolvedValue(makeWorkspace());
@@ -229,7 +236,10 @@ describe("WorkspacesService", () => {
 
   describe("response contract", () => {
     it("returns ISO timestamp strings and no extra keys", async () => {
-      grantOnly(["event.read", "ORGANIZATION"]);
+      grantOnly(
+        ["event.read", "ORGANIZATION"],
+        ["event.assign_manager", "ORGANIZATION"],
+      );
       repository.findById.mockResolvedValue(
         makeWorkspace({
           manager: {
@@ -286,28 +296,44 @@ describe("WorkspacesService", () => {
     });
 
     it.each([
-      ["EVENT", "event.read"],
-      ["PROJECT", "project.read"],
-      ["PRODUCTION", "project.read"],
-      ["CAMPAIGN", "campaign.read"],
-    ] as const)("list(%s) requires %s at ORGANIZATION", async (kind, key) => {
-      grantOnly();
-      await expectCode(
-        service.list(ACTOR, { kind, page: 1, pageSize: 25 }),
-        "PERMISSION_DENIED",
-      );
+      ["EVENT", "event.read", "event.assign_manager"],
+      ["PROJECT", "project.read", null],
+      ["PRODUCTION", "project.read", null],
+      ["CAMPAIGN", "campaign.read", null],
+    ] as const)(
+      "list(%s) requires %s at ORGANIZATION",
+      async (kind, key, also) => {
+        grantOnly();
+        await expectCode(
+          service.list(ACTOR, { kind, page: 1, pageSize: 25 }),
+          "PERMISSION_DENIED",
+        );
+        if (also) {
+          // The read key alone is not enough when the kind needs a second key.
+          grantOnly([key, "ORGANIZATION"]);
+          await expectCode(
+            service.list(ACTOR, { kind, page: 1, pageSize: 25 }),
+            "PERMISSION_DENIED",
+          );
+        }
 
-      grantOnly([key, "ORGANIZATION"]);
-      repository.list.mockResolvedValue({ items: [], total: 0 });
-      await expect(
-        service.list(ACTOR, { kind, page: 1, pageSize: 25 }),
-      ).resolves.toMatchObject({ total: 0 });
-      expect(permissions.hasGrant).toHaveBeenCalledWith(
-        ACTOR,
-        key,
-        "ORGANIZATION",
-      );
-    });
+        grantOnly(
+          [key, "ORGANIZATION"],
+          ...(also
+            ? [[also, "ORGANIZATION"] as [string, PermissionScope]]
+            : []),
+        );
+        repository.list.mockResolvedValue({ items: [], total: 0 });
+        await expect(
+          service.list(ACTOR, { kind, page: 1, pageSize: 25 }),
+        ).resolves.toMatchObject({ total: 0 });
+        expect(permissions.hasGrant).toHaveBeenCalledWith(
+          ACTOR,
+          key,
+          "ORGANIZATION",
+        );
+      },
+    );
 
     it.each([
       ["EVENT", "event.assign_teams"],

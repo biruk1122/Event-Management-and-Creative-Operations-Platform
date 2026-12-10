@@ -74,6 +74,7 @@ const PICK_STATUS = "PICK_STATUS";
 const ACTION_ERRORS: Record<string, string> = {
   manager_not_found: "That user no longer exists.",
   team_not_found: "That team no longer exists.",
+  department_not_found: "That department no longer exists or is inactive.",
   not_assigned: "That team is not assigned to this event.",
   invalid_transition: "That move is not allowed from the current status.",
   schedule_invalid: "The end must be on or after the start.",
@@ -110,6 +111,9 @@ export interface EventDetailsPanelProps {
   canReadBudget: boolean;
   canUpdateBudget: boolean;
   canDelete: boolean;
+  /** Only an organization-wide editor (Super Admin, Admin) may change the
+   * event's department. */
+  canChooseDepartment?: boolean;
   canSeeLinkedCampaigns: boolean;
   canSeeLinkedProductions: boolean;
   getEvent?: GetEvent;
@@ -144,6 +148,7 @@ export function EventDetailsPanel({
   canReadBudget,
   canUpdateBudget,
   canDelete,
+  canChooseDepartment = false,
   canSeeLinkedCampaigns,
   canSeeLinkedProductions,
   getEvent = defaultGetEvent,
@@ -326,6 +331,7 @@ export function EventDetailsPanel({
       reminderAt: fields.reminderAt,
       location: fields.location,
       organizerName: fields.organizerName,
+      ...(canChooseDepartment ? { departmentId: fields.departmentId } : {}),
     });
     setDetailsBusy(false);
 
@@ -525,6 +531,7 @@ export function EventDetailsPanel({
               values={fields}
               errors={fieldErrors}
               disabled={detailsBusy}
+              departments={canChooseDepartment ? departments : undefined}
               onChange={setField}
             />
             {detailsError ? (
@@ -946,5 +953,6 @@ function fieldsFromEvent(event: Event): EventFieldValues {
     reminderAt: toLocalInput(event.reminderAt),
     location: event.location ?? "",
     organizerName: event.organizerName ?? "",
+    departmentId: event.departmentId,
   };
 }

@@ -22,6 +22,9 @@ export interface CreateEventValues {
   teamIds: string[];
   /** The planned budget as typed; blank means no budget. */
   budgetAmount: string;
+  /** The event's department; only an organization-wide creator may choose
+   * one. Omitted or null leaves it unset. */
+  departmentId?: string | null;
 }
 
 /** A new event starts in planning or ready; later states use the transition route. */
@@ -37,6 +40,9 @@ export interface EditEventValues {
   reminderAt: string;
   location: string;
   organizerName: string;
+  /** Sent only when the editor may change the department; `null` clears it
+   * and `undefined` leaves it untouched. */
+  departmentId?: string | null;
 }
 
 type FieldErrors<K extends string> = Partial<Record<K, string>>;
@@ -50,6 +56,7 @@ export type SaveEventOutcome =
   | { status: "success"; event: Event }
   | { status: "manager_not_found" }
   | { status: "team_not_found" }
+  | { status: "department_not_found" }
   | { status: "schedule_invalid" }
   | { status: "reminder_invalid" }
   | {
@@ -66,6 +73,7 @@ export type CreateEvent = (
 /** Result of `PATCH /events/:id`. */
 export type UpdateEventOutcome =
   | { status: "success"; event: Event }
+  | { status: "department_not_found" }
   | { status: "schedule_invalid" }
   | { status: "reminder_invalid" }
   | { status: "field_errors"; fieldErrors: FieldErrors<keyof EditEventValues> }

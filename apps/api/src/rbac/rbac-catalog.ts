@@ -633,6 +633,11 @@ export const BASELINE_GRANTS: readonly GrantDefinition[] = [
   { permissionKey: "attendance.exception.create", scope: "SELF" },
   { permissionKey: "leave.request.create", scope: "SELF" },
   { permissionKey: "leave.read", scope: "SELF" },
+  // Everyone views every event and every talent profile. Creating and
+  // changing them stays with Super Admin and Admin
+  // (`EVENT_TALENT_MANAGEMENT_KEYS` in department-access.policy.ts).
+  { permissionKey: "event.read", scope: "ORGANIZATION" },
+  { permissionKey: "talent.read", scope: "ORGANIZATION" },
 ];
 
 /**
@@ -680,21 +685,14 @@ const DEPARTMENT_MANAGER_GRANTS: readonly GrantDefinition[] = [
   { permissionKey: "task.update_status", scope: "SELF" },
   { permissionKey: "task.update_progress", scope: "SELF" },
   { permissionKey: "task.submit", scope: "SELF" },
-  { permissionKey: "event.read", scope: "DEPARTMENT" },
-  // Event & office management (EOM-01): the Event & Office Manager department
-  // additionally manages its own events end to end, not just reads them.
-  { permissionKey: "event.create", scope: "DEPARTMENT" },
-  { permissionKey: "event.update", scope: "DEPARTMENT" },
-  { permissionKey: "event.delete", scope: "DEPARTMENT" },
-  { permissionKey: "event.assign_manager", scope: "DEPARTMENT" },
-  { permissionKey: "event.assign_teams", scope: "DEPARTMENT" },
-  { permissionKey: "event.transition_status", scope: "DEPARTMENT" },
+  // Events are view-only for a Department Manager: every event comes from the
+  // baseline organization-wide `event.read`, and only Super Admin and Admin
+  // create or change events. Reading their own department's event budgets
+  // stays, for the expense and budget views.
   { permissionKey: "event.budget.read", scope: "DEPARTMENT" },
-  { permissionKey: "event.budget.update", scope: "DEPARTMENT" },
   // Production department management (PROD-WS): the Production Department
   // Manager manages their own productions end to end - creation, updates,
-  // lifecycle, and manager/team/talent assignment - mirroring the Event &
-  // Office Manager's own `event.*` department grants above. These same
+  // lifecycle, and manager/team/talent assignment. These same
   // `project.*` keys are also used by the (deliberately organization-only)
   // general Projects module; that module always checks `ORGANIZATION` scope
   // regardless of what else is granted here, so this grant cannot widen

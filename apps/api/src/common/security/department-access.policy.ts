@@ -201,6 +201,46 @@ const ADMIN_ORGANIZATION_KEY_SET: ReadonlySet<string> = new Set(
   ADMIN_ORGANIZATION_PERMISSION_KEYS,
 );
 
+/**
+ * Organization-wide reads every role holds: anyone in an active supported
+ * department views every event and every talent profile. Granted through
+ * `BASELINE_GRANTS`; this list is what lets a Department Manager or Member
+ * keep them at ORGANIZATION scope.
+ */
+export const ORGANIZATION_READ_FOR_EVERYONE_KEYS = [
+  "event.read",
+  "talent.read",
+] as const;
+
+const ORGANIZATION_READ_FOR_EVERYONE_SET: ReadonlySet<string> = new Set(
+  ORGANIZATION_READ_FOR_EVERYONE_KEYS,
+);
+
+/**
+ * Creating and changing events and talent belongs to Super Admin and Admin
+ * only. A Department Manager or Member never holds these at any scope, even
+ * when a role row (an older seed, or an edit through role administration)
+ * still grants one - this list, not the role row, is the ceiling.
+ */
+export const EVENT_TALENT_MANAGEMENT_KEYS = [
+  "event.create",
+  "event.update",
+  "event.delete",
+  "event.assign_manager",
+  "event.assign_teams",
+  "event.transition_status",
+  "event.budget.update",
+  "talent.create",
+  "talent.update",
+  "talent.transition_status",
+  "talent.assign",
+  "talent.manage_activities",
+] as const;
+
+const EVENT_TALENT_MANAGEMENT_SET: ReadonlySet<string> = new Set(
+  EVENT_TALENT_MANAGEMENT_KEYS,
+);
+
 /** A permission row cannot turn a department account into an organization administrator. */
 export function constrainDepartmentGrants(
   context: DepartmentAccessContext,
@@ -221,7 +261,18 @@ export function constrainDepartmentGrants(
     );
   }
   return grants.filter((grant) => {
+    if (
+      context.role !== "ADMIN" &&
+      EVENT_TALENT_MANAGEMENT_SET.has(grant.permissionKey)
+    )
+      return false;
     if (grant.scope === "ORGANIZATION" || grant.scope === "MANAGEMENT") {
+      if (
+        grant.scope === "ORGANIZATION" &&
+        departmentOk &&
+        ORGANIZATION_READ_FOR_EVERYONE_SET.has(grant.permissionKey)
+      )
+        return true;
       return (
         context.role === "ADMIN" &&
         grant.scope === "ORGANIZATION" &&

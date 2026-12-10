@@ -31,6 +31,7 @@ import type {
 } from "./events.contracts.js";
 import {
   eventBudgetIncomplete,
+  eventDepartmentNotFound,
   eventHasManagedFiles,
   eventInvalidTransition,
   eventMilestoneNotFound,
@@ -299,6 +300,12 @@ export class EventsService {
     if (dto.budgetCurrency !== undefined && dto.budgetAmount === undefined) {
       throw eventBudgetIncomplete();
     }
+    if (
+      dto.departmentId !== undefined &&
+      !(await this.repository.activeDepartmentExists(dto.departmentId))
+    ) {
+      throw eventDepartmentNotFound();
+    }
 
     const startAt = dto.startAt ? new Date(dto.startAt) : undefined;
     const endAt = dto.endAt ? new Date(dto.endAt) : undefined;
@@ -335,11 +342,13 @@ export class EventsService {
             }
           : {}),
         // A department-scoped creator's event is scoped to their own
-        // department (never from client input); an organization-scoped
-        // creator leaves it unset (decision 2: no department is ever guessed).
+        // department (never from client input). An organization-scoped
+        // creator chooses one or leaves it unset (no department is guessed).
         ...(!visibility.organization && visibility.departmentId
           ? { departmentId: visibility.departmentId }
-          : {}),
+          : visibility.organization && dto.departmentId
+            ? { departmentId: dto.departmentId }
+            : {}),
       },
       { actorUserId: actingUserId, requestId },
     );
@@ -360,6 +369,17 @@ export class EventsService {
     requestId: string = randomUUID(),
   ): Promise<EventResponse> {
     const event = await this.loadAuthorized(actingUserId, id, "event.update");
+    if (dto.departmentId !== undefined) {
+      // Moving an event between departments is an organization-wide decision.
+      if (!(await this.hasGrant(actingUserId, "event.update", "ORGANIZATION")))
+        throw permissionDenied();
+      if (
+        dto.departmentId !== null &&
+        !(await this.repository.activeDepartmentExists(dto.departmentId))
+      ) {
+        throw eventDepartmentNotFound();
+      }
+    }
 
     const nextStart = resolveInstant(dto.startAt, event.startAt);
     const nextEnd = resolveInstant(dto.endAt, event.endAt);
@@ -398,6 +418,9 @@ export class EventsService {
               organizerName:
                 dto.organizerName === null ? null : dto.organizerName.trim(),
             }
+          : {}),
+        ...(dto.departmentId !== undefined
+          ? { departmentId: dto.departmentId }
           : {}),
       },
       { actorUserId: actingUserId, requestId },

@@ -2,11 +2,11 @@ import type { CurrentAccess } from "@/features/auth/api/access-queries";
 
 /**
  * Talent authorization mirrors `TalentService` and `TalentAccessService`.
- * Organization-wide `talent.*` grants (Super Admin and Admin) use the full
- * surface. A Production Manager - a Department Manager of the Production
- * department - may read the directory with contact details masked, and may
- * assign talent only to events and productions of their own department. The
- * server decides every one of those cases; these checks only shape the UI.
+ * Every role reads the whole directory (a baseline organization-wide
+ * `talent.read`); only Super Admin and Admin hold the create and change keys.
+ * A Production Manager - a Department Manager of the Production department -
+ * may also assign talent to events and productions of their own department.
+ * The server decides every one of those cases; these checks only shape the UI.
  */
 type Grant = CurrentAccess["grants"][number];
 

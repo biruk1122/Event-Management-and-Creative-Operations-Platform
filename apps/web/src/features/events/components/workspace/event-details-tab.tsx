@@ -64,6 +64,7 @@ export function EventDetailsTab() {
       canReadBudget={abilities.canReadBudget}
       canUpdateBudget={abilities.canUpdateBudget}
       canDelete={abilities.canDelete}
+      canChooseDepartment={abilities.canChooseDepartment}
       canSeeLinkedCampaigns={abilities.canSeeLinkedCampaigns}
       canSeeLinkedProductions={abilities.canSeeLinkedProductions}
       onUpdate={(id, values) => mutations.update.mutateAsync({ id, values })}

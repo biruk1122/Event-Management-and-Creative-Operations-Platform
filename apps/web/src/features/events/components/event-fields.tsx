@@ -15,8 +15,11 @@ import {
 import {
   EVENT_TYPE_LABELS,
   EVENT_TYPES,
+  type AssignableDepartment,
   type EventType,
 } from "../lib/events-types";
+
+const NO_DEPARTMENT = "NONE";
 
 /** The event attributes shared by the create and edit forms. */
 export interface EventFieldValues {
@@ -28,12 +31,16 @@ export interface EventFieldValues {
   reminderAt: string;
   location: string;
   organizerName: string;
+  departmentId: string | null;
 }
 
 interface EventFieldsProps {
   values: EventFieldValues;
   errors: Partial<Record<keyof EventFieldValues, string>>;
   disabled?: boolean;
+  /** When given, the department can be changed (organization-wide editors
+   * only); otherwise the field is not shown. */
+  departments?: readonly AssignableDepartment[] | undefined;
   onChange: <K extends keyof EventFieldValues>(
     key: K,
     value: EventFieldValues[K],
@@ -44,6 +51,7 @@ export function EventFields({
   values,
   errors,
   disabled,
+  departments,
   onChange,
 }: EventFieldsProps) {
   const ids = {
@@ -55,6 +63,7 @@ export function EventFields({
     reminderAt: useId(),
     location: useId(),
     organizer: useId(),
+    department: useId(),
   };
 
   return (
@@ -197,6 +206,44 @@ export function EventFields({
           />
         </div>
       </div>
+
+      {departments ? (
+        <div className="space-y-2">
+          <Label htmlFor={ids.department}>Department</Label>
+          <Select
+            value={values.departmentId ?? NO_DEPARTMENT}
+            disabled={disabled ?? false}
+            onValueChange={(value) =>
+              onChange("departmentId", value === NO_DEPARTMENT ? null : value)
+            }
+          >
+            <SelectTrigger
+              id={ids.department}
+              aria-invalid={errors.departmentId ? true : undefined}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_DEPARTMENT}>No department</SelectItem>
+              {departments
+                // A deactivated department stays listed only while it is
+                // the event's current one, so its name still shows.
+                .filter(
+                  (department) =>
+                    department.active || department.id === values.departmentId,
+                )
+                .map((department) => (
+                  <SelectItem key={department.id} value={department.id}>
+                    {department.name}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+          {errors.departmentId ? (
+            <p className="text-destructive text-sm">{errors.departmentId}</p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

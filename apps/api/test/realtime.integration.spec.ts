@@ -421,6 +421,44 @@ describe("realtime gateway", () => {
     expect(secondReceived).toEqual([]);
   });
 
+  it("denies an event workspace room to a Department Member who reads every event", async () => {
+    const department = await prisma.department.upsert({
+      where: { name: "Marketing" },
+      update: {},
+      create: { name: "Marketing" },
+    });
+    const member = await prisma.user.create({
+      data: {
+        email: "realtime-member@events.test",
+        departmentId: department.id,
+        credential: { create: { passwordHash: credentialHash } },
+      },
+    });
+    await assignRole(member.id, "Department Member");
+    const principal = await loginAs("realtime-member@events.test");
+
+    // The member reads events (baseline organization-wide `event.read`)...
+    const events = await request(http)
+      .get("/api/v1/events")
+      .set("Cookie", cookieHeader(principal.cookies));
+    expect(events.status).toBe(200);
+
+    // ...but the connected event workspace stays Super Admin/Admin only,
+    // in realtime exactly as over REST.
+    const socket = await connect(principal);
+    const denied = await ack<{ ok: boolean; error?: { code: string } }>(
+      socket,
+      "room:subscribe",
+      { version: 1, room: roomName("workspace", workspaceId) },
+    );
+    expect(denied.ok).toBe(false);
+    expect(denied.error?.code).toBe("PERMISSION_DENIED");
+    const rest = await request(http)
+      .get(`/api/v1/workspaces/${workspaceId}`)
+      .set("Cookie", cookieHeader(principal.cookies));
+    expect(rest.status).toBe(403);
+  });
+
   it("authorizes a workspace room using the read key for the workspace's own kind", async () => {
     const kinds = [
       WorkspaceKind.PROJECT,
