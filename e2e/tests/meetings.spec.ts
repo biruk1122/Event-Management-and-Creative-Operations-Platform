@@ -175,11 +175,12 @@ test.describe("Meeting participant responses — end to end", () => {
         participantPage.getByRole("main").getByRole("status"),
       ).toHaveText(/marked accepted/i);
       await participantPage.reload();
-      await participantPage
-        .getByRole("button", { name: "View participants" })
-        .click();
+      await participantPage.getByRole("button", { name: "View all 1" }).click();
       await expect(
-        participantPage.getByText("Accepted", { exact: true }),
+        participantPage.locator("[data-participant-response]"),
+      ).toHaveText("Accepted");
+      await expect(
+        participantPage.locator('[data-participant-response="ACCEPTED"]'),
       ).toBeVisible();
     } finally {
       await participantPage.close();

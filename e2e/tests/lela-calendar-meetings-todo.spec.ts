@@ -338,11 +338,12 @@ test.describe("Lela calendar, meetings and to-do presentation", () => {
       await expect(
         ownerPage.getByRole("heading", { name: meetingTitle, exact: true }),
       ).toBeVisible();
-      await ownerPage
-        .getByRole("button", { name: "View participants" })
-        .click();
+      await ownerPage.getByRole("button", { name: "View all 1" }).click();
+      await expect(ownerPage.locator("[data-participant-response]")).toHaveText(
+        "Pending",
+      );
       await expect(
-        ownerPage.getByText("Pending", { exact: true }),
+        ownerPage.locator('[data-participant-response="PENDING"]'),
       ).toBeVisible();
       await expectNoWcag22AaViolations(ownerPage, "Meeting detail mobile dark");
     } finally {
