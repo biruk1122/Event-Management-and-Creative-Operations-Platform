@@ -286,7 +286,9 @@ department responds, and accepting creates one CREATIVE task in the target depar
 Independent of role, an authenticated active user holds: `profile.read` and `profile.update` at
 `self`; `directory.read` at `organization`; `dashboard.read`, `notification.read`, `calendar.read`,
 `calendar.create`, `calendar.update`, `calendar.delete`, `todo.create`, `todo.read`, `todo.update`,
-and `todo.delete` at `self`; `meeting.respond` at `self`;
+and `todo.delete` at `self`; `meeting.respond`, `meeting.create` and `meeting.update` at `self`
+(anyone may organize a meeting, invite any active person, and edit, cancel or complete the meetings
+they organize);
 `message.send` and `conversation.create` at `self`; and `conversation.read` and `channel.participate`
 for conversations and channels they are a member of. These grants never expose another user's private
 data and are additive to the role matrix below.

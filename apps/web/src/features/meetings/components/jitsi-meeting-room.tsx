@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Maximize2, Minimize2, PhoneOff, Video } from "lucide-react";
 import type { JitsiSession } from "../api/jitsi-gateway";
+import styles from "./meeting-call.module.css";
+import { formatTime } from "./meetings-format";
 
 /** The subset of the real `JitsiMeetExternalAPI` surface this component
  * actually uses - kept narrow and local rather than depending on Jitsi's own
@@ -14,6 +15,13 @@ export interface JitsiMeetApi {
   dispose(): void;
 }
 
+/** Device labels as Jitsi's IFrame API expects them (it matches on label). */
+export interface JitsiDevices {
+  audioInput?: string;
+  audioOutput?: string;
+  videoInput?: string;
+}
+
 export type JitsiExternalApiConstructor = new (
   domain: string,
   options: {
@@ -21,10 +29,20 @@ export type JitsiExternalApiConstructor = new (
     parentNode: HTMLElement;
     jwt?: string;
     userInfo: { displayName: string };
+    devices?: JitsiDevices;
     configOverwrite: Record<string, unknown>;
     interfaceConfigOverwrite: Record<string, unknown>;
   },
 ) => JitsiMeetApi;
+
+/** What the pre-join lobby hands the room: the user's mic/camera choice. */
+export interface JoinOptions {
+  audioMuted: boolean;
+  videoMuted: boolean;
+  /** Start sharing the screen as soon as the room is joined. */
+  present: boolean;
+  devices: JitsiDevices;
+}
 
 declare global {
   interface Window {
@@ -86,11 +104,23 @@ function getLocalJitsiOrigin(domain: string): string | null {
   return null;
 }
 
+function elapsedLabel(milliseconds: number) {
+  const total = Math.max(0, Math.floor(milliseconds / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours
+    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
+    : `${pad(minutes)}:${pad(seconds)}`;
+}
+
 type RoomState = "loading-script" | "connecting" | "ready" | "error";
 
 export function JitsiMeetingRoom({
   session,
   meetingTitle,
+  options,
   onLeave,
   canEndForEveryone,
   onEndForEveryone,
@@ -99,6 +129,7 @@ export function JitsiMeetingRoom({
 }: {
   session: JitsiSession;
   meetingTitle: string;
+  options?: JoinOptions | undefined;
   onLeave: () => void;
   canEndForEveryone: boolean;
   onEndForEveryone: () => void;
@@ -110,10 +141,26 @@ export function JitsiMeetingRoom({
   const apiRef = useRef<JitsiMeetApi | null>(null);
   const [state, setState] = useState<RoomState>("loading-script");
   const [retryCount, setRetryCount] = useState(0);
+  const [joinedAt, setJoinedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenUnavailable, setFullscreenUnavailable] = useState(
     () => typeof document !== "undefined" && !document.fullscreenEnabled,
   );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // The call covers the page; keep the page behind it from scrolling.
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
 
   // The browser already exits fullscreen on Escape on its own; this just
   // keeps our own control's icon/label in sync with that (and with any
@@ -152,10 +199,13 @@ export function JitsiMeetingRoom({
   useEffect(() => {
     loadExternalApiRef.current = loadExternalApi;
   }, [loadExternalApi]);
+  // The lobby's choice is read once, when the room is built.
+  const optionsRef = useRef(options);
 
   useEffect(() => {
     let cancelled = false;
     let joinTimeout: number | undefined;
+    const joinOptions = optionsRef.current;
     loadExternalApiRef
       .current(session.domain)
       .then((Api) => {
@@ -165,13 +215,22 @@ export function JitsiMeetingRoom({
         joinTimeout = window.setTimeout(() => {
           if (!cancelled && !joined) setState("error");
         }, 45_000);
+        const devices = Object.fromEntries(
+          Object.entries(joinOptions?.devices ?? {}).filter(([, label]) =>
+            Boolean(label),
+          ),
+        ) as JitsiDevices;
         const api = new Api(session.domain, {
           roomName: session.roomName,
           parentNode: containerRef.current,
           ...(session.jwt ? { jwt: session.jwt } : {}),
           userInfo: { displayName: session.displayName },
+          ...(Object.keys(devices).length > 0 ? { devices } : {}),
           configOverwrite: {
-            startWithVideoMuted: true,
+            // Without a lobby choice, join with the camera off as before.
+            startWithVideoMuted: joinOptions?.videoMuted ?? true,
+            startWithAudioMuted: joinOptions?.audioMuted ?? false,
+            // Our own lobby replaces Jitsi's pre-join screen.
             prejoinPageEnabled: false,
           },
           interfaceConfigOverwrite: {
@@ -196,7 +255,10 @@ export function JitsiMeetingRoom({
         api.addEventListener("videoConferenceJoined", () => {
           joined = true;
           if (joinTimeout !== undefined) window.clearTimeout(joinTimeout);
-          if (!cancelled) setState("ready");
+          if (cancelled) return;
+          setState("ready");
+          setJoinedAt(Date.now());
+          if (joinOptions?.present) api.executeCommand("toggleShareScreen");
         });
         api.addEventListener("errorOccurred", (event) => {
           const error = event as { isFatal?: boolean } | undefined;
@@ -233,28 +295,44 @@ export function JitsiMeetingRoom({
     onLeave();
   }
 
-  // Renders inline, inside whatever space the caller gives it (the active
-  // meeting panel) - joining a meeting must not itself take over the whole
-  // screen. The Fullscreen API toggle below is how a user opts into a
-  // full-viewport view; the browser's own fullscreen layout (not any
-  // `fixed`/`z-50` styling of ours) handles expanding this element to fill
-  // the screen once requested.
+  const localOrigin = getLocalJitsiOrigin(session.domain);
+
+  // Covers the page while the call runs; Jitsi's own call UI fills the
+  // middle, framed by the meeting's title bar and a leave bar.
   return (
     <div
       ref={stageRef}
       data-jitsi-room
-      className="bg-background flex h-[70vh] flex-col overflow-hidden rounded-lg border"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="meeting-call-title"
+      className={styles.room}
     >
-      <header className="flex items-center justify-between gap-3 border-b px-4 py-3">
-        <h2 className="min-w-0 truncate text-base font-semibold">
-          {meetingTitle}
-        </h2>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <header className={styles.roomBar}>
+        <span className={styles.roomLogo} aria-hidden="true">
+          <Video />
+        </span>
+        <div className={styles.roomHeading}>
+          <h2 id="meeting-call-title">{meetingTitle}</h2>
+          <p>
+            {joinedAt !== null ? (
+              <>
+                <span className={styles.liveDot} aria-hidden="true" />
+                <span>
+                  <span className="sr-only">Time in call </span>
+                  {elapsedLabel(now - joinedAt)}
+                </span>
+              </>
+            ) : (
+              "Joining…"
+            )}
+          </p>
+        </div>
+        <div className={styles.roomActions}>
           {!fullscreenUnavailable ? (
-            <Button
+            <button
               type="button"
-              variant="outline"
-              size="icon"
+              className={styles.roomIconButton}
               onClick={() => void toggleFullscreen()}
               aria-label={
                 isFullscreen ? "Exit full screen" : "Enter full screen"
@@ -265,65 +343,71 @@ export function JitsiMeetingRoom({
               ) : (
                 <Maximize2 aria-hidden="true" />
               )}
-            </Button>
+            </button>
           ) : null}
-          <Button type="button" variant="outline" onClick={leave}>
-            Leave meeting
-          </Button>
           {canEndForEveryone ? (
-            <Button
+            <button
               type="button"
-              variant="destructive"
+              className={styles.endButton}
               disabled={endingForEveryone}
               aria-busy={endingForEveryone}
               onClick={onEndForEveryone}
             >
               {endingForEveryone ? "Ending…" : "End meeting for everyone"}
-            </Button>
+            </button>
           ) : null}
         </div>
       </header>
       {state === "loading-script" || state === "connecting" ? (
-        <p role="status" className="text-muted-foreground px-4 py-2 text-sm">
+        <p role="status" className={styles.roomStatus}>
           {state === "loading-script"
             ? "Loading the meeting room…"
             : "Connecting…"}
         </p>
       ) : null}
       {state === "error" ? (
-        <div role="alert" className="space-y-2 px-4 py-2 text-sm">
-          <p className="text-destructive">
+        <div role="alert" className={styles.roomError}>
+          <p className={styles.roomErrorTitle}>
             Could not connect to the meeting room.
           </p>
-          {getLocalJitsiOrigin(session.domain) ? (
-            <p className="text-muted-foreground">
+          {localOrigin ? (
+            <p>
               For a local meeting server, open it once and accept the browser’s
               certificate warning, then return here and retry. The server will
               open in a new tab:{" "}
-              <a
-                className="text-primary underline underline-offset-4"
-                href={getLocalJitsiOrigin(session.domain) ?? undefined}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a href={localOrigin} target="_blank" rel="noopener noreferrer">
                 Open local meeting server
               </a>
               .
             </p>
           ) : null}
-          <Button
+          <button
             type="button"
-            variant="outline"
+            className={styles.roomGhostButton}
             onClick={() => {
               setState("loading-script");
               setRetryCount((count) => count + 1);
             }}
           >
             Try again
-          </Button>
+          </button>
         </div>
       ) : null}
-      <div ref={containerRef} className="min-h-0 flex-1" />
+      <div ref={containerRef} className={styles.roomStage} />
+      <footer className={styles.roomFooter}>
+        <span className={styles.roomFooterInfo}>
+          {formatTime(now)} · {session.roomName}
+        </span>
+        <button
+          type="button"
+          className={styles.leaveButton}
+          aria-label="Leave meeting"
+          onClick={leave}
+        >
+          <PhoneOff aria-hidden="true" />
+          Leave
+        </button>
+      </footer>
     </div>
   );
 }

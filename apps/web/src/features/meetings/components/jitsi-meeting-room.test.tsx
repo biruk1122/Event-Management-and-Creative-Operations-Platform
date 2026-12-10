@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -59,6 +59,45 @@ describe("JitsiMeetingRoom", () => {
         }),
       }),
     );
+  });
+
+  it("starts with the lobby's mic, camera and device choice, and presents once joined", async () => {
+    const { api, Api } = makeApi();
+    const loadExternalApi = vi.fn().mockResolvedValue(Api);
+    render(
+      <JitsiMeetingRoom
+        session={session}
+        meetingTitle="Weekly sync"
+        options={{
+          audioMuted: true,
+          videoMuted: false,
+          present: true,
+          devices: { audioInput: "Desk mic", videoInput: "" },
+        }}
+        onLeave={vi.fn()}
+        canEndForEveryone={false}
+        onEndForEveryone={vi.fn()}
+        loadExternalApi={loadExternalApi}
+      />,
+    );
+    await waitFor(() => expect(Api).toHaveBeenCalledTimes(1));
+    expect(Api).toHaveBeenCalledWith(
+      "meet.example.test",
+      expect.objectContaining({
+        devices: { audioInput: "Desk mic" },
+        configOverwrite: expect.objectContaining({
+          startWithAudioMuted: true,
+          startWithVideoMuted: false,
+          prejoinPageEnabled: false,
+        }),
+      }),
+    );
+    expect(api.executeCommand).not.toHaveBeenCalled();
+    const joined = vi
+      .mocked(api.addEventListener)
+      .mock.calls.find(([event]) => event === "videoConferenceJoined")?.[1];
+    act(() => joined?.());
+    expect(api.executeCommand).toHaveBeenCalledWith("toggleShareScreen");
   });
 
   it("disposes the API exactly once on unmount, even if it never finished connecting", async () => {
